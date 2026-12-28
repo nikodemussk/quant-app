@@ -14,6 +14,7 @@
 #include "domain/position/position.hpp"
 #include "domain/pricing/fair_value.hpp"
 #include "domain/pricing/signal.hpp"
+#include "domain/quoting/queue_value.hpp"
 #include "domain/quoting/quoter.hpp"
 #include "domain/quoting/toxicity.hpp"
 #include "domain/risk/pre_trade_risk.hpp"
@@ -58,7 +59,7 @@ public:
           vol_(cfg.vol_half_life_s, cfg.initial_var_per_sec), quoter_(cfg.quote), risk_(cfg.risk, cfg.tick),
           toxicity_([&] { ToxicityPolicy t = cfg.toxicity; t.rebate_per_share = static_cast<double>(-cfg.fees.maker_fee_e4); return t; }()) {
         quoter_.set_tick(cfg.tick);
-        quoter_.set_rebate(static_cast<double>(-cfg.fees.maker_fee_e4));
+        quoter_.set_fees(quote_fees());
         bid_.side = Side::Buy;
         ask_.side = Side::Sell;
         bid2_.side = Side::Buy;
@@ -73,6 +74,11 @@ public:
     // Order-level events (trades) feed the trade-flow features. Optional: without it TFI stays zero.
     void on_market_event(const MarketEvent& e) noexcept {
         if (cfg_.signal.enabled) signal_.on_market_event(e);
+        if (cfg_.quote.queue.tracks()) {
+            if (e.type == MarketEventType::Submit) last_order_ref_ = std::max(last_order_ref_, e.order_id);
+            bid_queue_.on_event(e);
+            ask_queue_.on_event(e);
+        }
     }
 
     void on_book_changed(Timestamp ts) noexcept {
@@ -132,6 +138,12 @@ public:
             if (pos >= 0) want.bid = QuoteSide{};
             if (pos <= 0) want.ask = QuoteSide{};
         }
+        // Queue value only refines the ordinary quote: a caution, a toxicity pause or a lead-based pull stands as is.
+        if (cfg_.quote.queue.acts() && cfg_.quote.ladder_levels == 0 && caution_ == 0 && !toxic && pull_at <= 0.0) {
+            const double reservation = quoter_.reservation(fair_, skew_pos, coeffs_);
+            weigh_queue(bid_, bid_queue_, others, reservation, skew_pos, want.bid);
+            weigh_queue(ask_, ask_queue_, others, reservation, skew_pos, want.ask);
+        }
         if (cfg_.quote.ladder_levels > 0) {
             const Price gap{cfg_.quote.ladder_gap_ticks * cfg_.tick.v};
             // The ladder sits behind the primary quote, or behind the touch while the primary is pulled (R2, R5,
@@ -166,19 +178,24 @@ public:
         switch (r.type) {
             case ExecType::Ack:
                 // An order can trade before its acknowledgement is processed; the ack then changes nothing.
-                if (o->state == OrderState::PendingNew) apply(*o, OrderState::Live, r);
+                if (o->state == OrderState::PendingNew) { apply(*o, OrderState::Live, r); track_join(*o); }
                 break;
-            case ExecType::Replaced:
+            case ExecType::Replaced: {
+                // Same price and no larger: the venue keeps our place in the queue.
+                const bool keeps_place = r.price == o->price && r.qty <= o->leaves;
                 o->price = r.price;
                 o->qty = r.qty;
                 o->leaves = r.leaves;
                 apply(*o, OrderState::Live, r);
+                if (!keeps_place) track_join(*o);
                 break;
+            }
             case ExecType::Fill: {
                 const bool taker = r.removed_liquidity;
                 position_.on_fill(o->side, r.price, r.qty,
                                   (taker ? cfg_.fees.taker_fee_e4 : cfg_.fees.maker_fee_e4) + cfg_.fees.regulatory_e4(o->side, r.price));
                 if (!taker) toxicity_.on_fill(r.ts, o->side, r.price, r.qty);
+                if (!taker && cfg_.quote.queue.tracks()) { bid_queue_.on_own_fill(r.id); ask_queue_.on_own_fill(r.id); }
                 o->filled = o->filled + r.qty;
                 o->leaves = r.leaves;
                 const OrderState next = r.leaves.v == 0 ? OrderState::Filled
@@ -213,7 +230,7 @@ public:
         cfg_.quote = p;
         quoter_ = Quoter(p);
         quoter_.set_tick(cfg_.tick);
-        quoter_.set_rebate(static_cast<double>(-cfg_.fees.maker_fee_e4));
+        quoter_.set_fees(quote_fees());
         coeffs_ = compute_coefficients(cfg_.quote, vol_.variance_per_second(), cfg_.tick);
         dirty_ = true;
         journal_.record({ts, JournalKind::ParamsChanged, Side::Buy, 0, {}, {}, {}});
@@ -319,8 +336,90 @@ public:
     [[nodiscard]] double volatility_per_sec() const noexcept { return vol_.variance_per_second(); }
     [[nodiscard]] long toxicity_pauses() const noexcept { return toxicity_.pauses(); }
     [[nodiscard]] double alpha_ticks() const noexcept { return alpha_ticks_; }
+    // Our own estimate of the shares in front of a working quote; -1 when it isn't tracked.
+    [[nodiscard]] std::int64_t queue_ahead(Side side) const noexcept {
+        const Order& o = side == Side::Buy ? bid_ : ask_;
+        const QueueTracker& t = side == Side::Buy ? bid_queue_ : ask_queue_;
+        return o.working() && t.tracks(o.id, o.price) ? std::min(t.ahead(), others_at(o)) : -1;
+    }
+    [[nodiscard]] std::int64_t queue_holds() const noexcept { return queue_holds_; }
+    [[nodiscard]] std::int64_t queue_gated() const noexcept { return queue_gated_; }
 
 private:
+    [[nodiscard]] QuoteFees quote_fees() const noexcept {
+        return QuoteFees{static_cast<double>(-cfg_.fees.maker_fee_e4), cfg_.fees.sec_fee_rate, cfg_.fees.taf_per_share_e4};
+    }
+
+    // Other traders' displayed size at our order's price.
+    [[nodiscard]] std::int64_t others_at(const Order& o) const noexcept {
+        const std::int64_t shown = book_.level(o.side, o.price).v;
+        return cfg_.book_includes_own_orders ? std::max<std::int64_t>(0, shown - o.leaves.v) : shown;
+    }
+
+    void track_join(const Order& o) noexcept {
+        if (!cfg_.quote.queue.tracks()) return;
+        if (&o == &bid_) bid_queue_.on_joined(o.id, o.side, o.price, Qty{others_at(o)}, last_order_ref_);
+        else if (&o == &ask_) ask_queue_.on_joined(o.id, o.side, o.price, Qty{others_at(o)}, last_order_ref_);
+    }
+
+    // Value per share of an order of ours at `px` with `ahead_here` shares in front of it at that price
+    // (negative: at the back). Returns false when px is too far behind the touch to look at.
+    bool quote_value(Side side, Price px, std::int64_t ahead_here, const BookTop& others, double reservation, Qty pos,
+                     double& value) const noexcept {
+        const std::int64_t tick = cfg_.tick.v;
+        const Price touch = side == Side::Buy ? others.bid : others.ask;
+        const std::int64_t behind = side == Side::Buy ? touch.v - px.v : px.v - touch.v;
+        if (behind > cfg_.quote.queue.max_behind_ticks * tick) return false;
+        const Order& own = side == Side::Buy ? bid_ : ask_;
+        QueueView q;
+        q.opposite = side == Side::Buy ? others.ask_qty.v : others.bid_qty.v;
+        std::int64_t better = 0, here = 0;
+        for (std::int64_t d = 0; d <= behind; d += tick) {
+            const Price p = side == Side::Buy ? Price{touch.v - d} : Price{touch.v + d};
+            const std::int64_t shown = d == 0 ? (side == Side::Buy ? others.bid_qty.v : others.ask_qty.v)
+                                     : own.working() && own.price == p ? others_at(own) : book_.level(side, p).v;
+            (p == px ? here : better) += shown;
+        }
+        q.total = better + here;
+        q.ahead = better + (ahead_here < 0 ? here : std::min(ahead_here, here));
+        const double gross = side == Side::Buy ? reservation - static_cast<double>(px.v) : static_cast<double>(px.v) - reservation;
+        value = resting_value(q, gross, quoter_.net_fee(side, reservation, pos),
+                              cfg_.quote.queue.adverse_ticks * static_cast<double>(tick));
+        return true;
+    }
+
+    // Decide between holding the resting order, moving it to `want`, and not quoting the side at all.
+    void weigh_queue(const Order& o, const QueueTracker& place, const BookTop& others, double reservation, Qty pos,
+                     QuoteSide& want) noexcept {
+        if (!want.active() || o.in_flight()) return;  // a side the rules pulled stays pulled
+        const QueueValuePolicy& p = cfg_.quote.queue;
+        const double tick = static_cast<double>(cfg_.tick.v);
+        const bool known = o.working() && place.tracks(o.id, o.price);
+        double v_want = 0.0;
+        const bool have_want = quote_value(o.side, want.price, known && want.price == o.price ? place.ahead() : -1, others, reservation, pos, v_want);
+        double v = v_want;
+        bool have = have_want;
+        if (p.hold && known && want.price != o.price && want.qty >= o.leaves) {
+            const bool buy = o.side == Side::Buy;
+            const bool leads = buy ? o.price > others.bid : o.price < others.ask;    // R1 forbids it
+            const bool crosses = buy ? o.price >= others.ask : o.price <= others.bid;
+            double v_hold = 0.0;
+            if (!crosses && !(leads && cfg_.quote.join_only) &&
+                quote_value(o.side, o.price, place.ahead(), others, reservation, pos, v_hold) &&
+                v_hold > 0.0 && v_hold + p.hold_margin_ticks * tick >= (have_want ? v_want : 0.0)) {
+                want.price = o.price;
+                v = v_hold;
+                have = true;
+                ++queue_holds_;
+            }
+        }
+        if (!p.gate || !have || v >= -p.max_loss_ticks * tick) return;
+        // The side that reduces inventory is exempt: pulling it would strand the position.
+        if (o.side == Side::Buy ? position_.shares().v < 0 : position_.shares().v > 0) return;
+        want = QuoteSide{};
+        ++queue_gated_;
+    }
+
     // When the market moves onto our ladder order's price, that order becomes the primary quote (keeping its
     // queue priority), and the old primary becomes the ladder; and the other way round when it moves away.
     static void promote(Order& primary, Order& ladder, const QuoteSide& want_p, const QuoteSide& want_l) noexcept {
@@ -478,6 +577,9 @@ private:
     Order bid2_{};
     Order ask2_{};
     Order flat_{};
+    QueueTracker bid_queue_{};
+    QueueTracker ask_queue_{};
+    std::uint64_t last_order_ref_{0};
     std::uint64_t last_id_{0};
     bool enabled_{true};
     bool feed_ok_{true};
@@ -488,6 +590,8 @@ private:
     std::int64_t orders_sent_{0};
     std::int64_t cancels_sent_{0};
     std::int64_t replaces_sent_{0};
+    std::int64_t queue_holds_{0};
+    std::int64_t queue_gated_{0};
 };
 
 }  // namespace qa
