@@ -8,8 +8,25 @@
 
 #include "domain/market_data/order_book.hpp"
 #include "domain/pricing/fair_value.hpp"
+#include "domain/quoting/queue_value.hpp"
 
 namespace qa {
+
+// What trading one share costs or earns apart from the price, in Price units (USD x 10^4) per share.
+struct QuoteFees {
+    double rebate{0.0};         // maker rebate; positive = paid to us. It differs by tape, so it is set per instrument
+    double sale_rate{0.0};      // SEC Section 31, as a fraction of the price, on sales only
+    double sale_per_share{0.0}; // FINRA TAF, on sales only
+    [[nodiscard]] double on_sale(double px) const noexcept { return px * sale_rate + sale_per_share; }
+};
+
+// Which quote carries the sale fee. Every round trip sells once, so it pays the fee exactly once.
+//   Off      quotes ignore fees (they are still charged in the PnL)
+//   AtSale   the offer carries it, always: cash accounting
+//   Opening  the side that adds to the position carries it. Long, the fee on the shares we hold is already owed
+//            whatever we do, so selling them costs nothing extra and buying more does; short or flat, a new sale
+//            is what incurs it. Flat, either side opens a position that needs one sale, so both carry it.
+enum class FeeMode : std::uint8_t { Off, AtSale, Opening };
 
 struct QuotePolicy {
     double gamma{0.05};          // risk aversion, per USD per lot
@@ -42,6 +59,10 @@ struct QuotePolicy {
     // already has queue priority when the level in front of it is cleared. 0 = off.
     int ladder_levels{0};
     int ladder_gap_ticks{1};
+    // Queue value and fee awareness (docs/QUOTING_EXPERIMENTS.md): both off by default.
+    QueueValuePolicy queue;
+    FeeMode fee_mode{FeeMode::Off};
+    double rebate_weight{1.0};  // with a fee mode on: share of the rebate given back as a tighter quote (0..1)
 };
 
 // Precomputed by the warm path whenever volatility moves; read by the hot path.
@@ -89,8 +110,15 @@ public:
         const double lots = static_cast<double>(position.v) / static_cast<double>(policy_.lot.v);
         const double reservation = fv.price - lots * c.skew_per_lot;
 
-        auto bid_px = Price{static_cast<std::int64_t>(std::floor((reservation - c.half_spread) / tick) * tick)};
-        auto ask_px = Price{static_cast<std::int64_t>(std::ceil((reservation + c.half_spread) / tick) * tick)};
+        // Fee-aware quoting: each side's distance from the reservation price also covers that side's own fees,
+        //   half_spread + sale fee (if this side carries it) - rebate_weight x rebate.
+        double bid_half = c.half_spread, ask_half = c.half_spread;
+        if (policy_.fee_mode != FeeMode::Off) {
+            bid_half += sale_fee(Side::Buy, reservation, position) - policy_.rebate_weight * fees_.rebate;
+            ask_half += sale_fee(Side::Sell, reservation, position) - policy_.rebate_weight * fees_.rebate;
+        }
+        auto bid_px = Price{static_cast<std::int64_t>(std::floor((reservation - bid_half) / tick) * tick)};
+        auto ask_px = Price{static_cast<std::int64_t>(std::ceil((reservation + ask_half) / tick) * tick)};
 
         // Never cross the market: a passive quote must stay strictly inside our side.
         const Price t{static_cast<std::int64_t>(tick)};
@@ -120,12 +148,13 @@ public:
         // R2: a thin queue on our side is about to be cleared; stepping back a tick is not enough.
         const bool bid_thin = fv.imbalance < -policy_.pull_imbalance;
         const bool ask_thin = fv.imbalance > policy_.pull_imbalance;
-        // R4: expected edge per share if filled = distance to the reservation price + rebate.
+        // R4: expected edge per share if filled = distance to the reservation price + rebate (less the side's sale
+        // fee when fee-aware).
         bool bid_edge = true, ask_edge = true;
         if (policy_.edge_gate) {
             const double need = policy_.min_edge_ticks * tick;
-            bid_edge = reservation - static_cast<double>(bid_px.v) + rebate_ >= need;
-            ask_edge = static_cast<double>(ask_px.v) - reservation + rebate_ >= need;
+            bid_edge = reservation - static_cast<double>(bid_px.v) + net_fee(Side::Buy, reservation, position) >= need;
+            ask_edge = static_cast<double>(ask_px.v) - reservation + net_fee(Side::Sell, reservation, position) >= need;
         }
         if (bid_qty.v > 0 && !bid_px.is_none() && !bid_thin && bid_edge && bid_px >= top.bid - max_depth) q.bid = QuoteSide{bid_px, bid_qty};
         if (ask_qty.v > 0 && !ask_px.is_none() && !ask_thin && ask_edge && ask_px <= top.ask + max_depth) q.ask = QuoteSide{ask_px, ask_qty};
@@ -134,7 +163,24 @@ public:
 
     [[nodiscard]] const QuotePolicy& policy() const noexcept { return policy_; }
     void set_tick(Price t) noexcept { tick_ = t; }
-    void set_rebate(double price_units_per_share) noexcept { rebate_ = price_units_per_share; }
+    void set_rebate(double price_units_per_share) noexcept { fees_.rebate = price_units_per_share; }
+    void set_fees(const QuoteFees& f) noexcept { fees_ = f; }
+    [[nodiscard]] double reservation(const FairValue& fv, Qty position, const QuoteCoefficients& c) const noexcept {
+        return fv.price - static_cast<double>(position.v) / static_cast<double>(policy_.lot.v) * c.skew_per_lot;
+    }
+    // The part of the regulatory fee on a sale that a fill on this side is charged with (Price units per share).
+    [[nodiscard]] double sale_fee(Side side, double px, Qty position) const noexcept {
+        switch (policy_.fee_mode) {
+            case FeeMode::Off: return 0.0;
+            case FeeMode::AtSale: return side == Side::Sell ? fees_.on_sale(px) : 0.0;
+            case FeeMode::Opening: return (side == Side::Buy ? position.v >= 0 : position.v <= 0) ? fees_.on_sale(px) : 0.0;
+        }
+        return 0.0;
+    }
+    // Paid to us per share filled on this side: the rebate less that side's sale fee.
+    [[nodiscard]] double net_fee(Side side, double px, Qty position) const noexcept {
+        return fees_.rebate - sale_fee(side, px, position);
+    }
 
 private:
     [[nodiscard]] Qty whole_lots(Qty q) const noexcept {
@@ -142,7 +188,7 @@ private:
     }
     QuotePolicy policy_;
     Price tick_{100};
-    double rebate_{0.0};
+    QuoteFees fees_{};
 };
 
 }  // namespace qa

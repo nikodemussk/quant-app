@@ -68,6 +68,11 @@ target_link_libraries(itch_fuzz PRIVATE qa_core)
 add_executable(signal_research apps/research/signal_research.cpp)
 target_link_libraries(signal_research PRIVATE qa_core)
 
+add_executable(queue_check apps/research/queue_check.cpp)
+target_link_libraries(queue_check PRIVATE qa_core)
+add_executable(queue_flow_gen apps/research/queue_flow_gen.cpp)
+target_link_libraries(queue_flow_gen PRIVATE qa_core)
+
 add_executable(synth_gen apps/synth/synth_gen.cpp)
 target_link_libraries(synth_gen PRIVATE qa_core)
 

@@ -179,6 +179,12 @@ public:
     void on_level_delta(Side s, Price p, Qty d) noexcept { book_.add(s, p, d); }
     [[nodiscard]] const OrderBook& book() const noexcept { return book_; }
     [[nodiscard]] std::size_t resting() const noexcept { return resting_.size(); }
+    // The simulator's own queue position of an order, -1 if it isn't resting. For tests and research only, to score
+    // the market maker's estimate: a live venue never tells, so nothing on the trading path may call it.
+    [[nodiscard]] double true_queue_ahead(OrderId id) const noexcept {
+        for (const auto& r : resting_) if (r.alive && r.id == id) return r.queue_ahead;
+        return -1.0;
+    }
     void enable_diagnostics(bool on) noexcept { diagnostics_on_ = on; }
     [[nodiscard]] const std::vector<FillDiagnostic>& diagnostics() const noexcept { return diagnostics_; }
 
