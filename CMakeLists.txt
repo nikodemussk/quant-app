@@ -70,6 +70,10 @@ target_link_libraries(signal_research PRIVATE qa_core)
 
 add_executable(synth_gen apps/synth/synth_gen.cpp)
 target_link_libraries(synth_gen PRIVATE qa_core)
+add_executable(synth_market apps/synth/synth_market.cpp)
+target_link_libraries(synth_market PRIVATE qa_core)
+add_executable(market_stats apps/synth/market_stats.cpp)
+target_link_libraries(market_stats PRIVATE qa_core)
 
 if(QA_TESTS)
   include(FetchContent)
