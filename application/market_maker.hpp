@@ -106,7 +106,11 @@ public:
         const double pull_at = cfg_.external_alpha_pull_ticks;
         const double shift = (pull_at > 0.0 ? 0.0 : ext_alpha_ticks_) + bias_ticks_;
         if (fair_.valid) fair_.price += shift * static_cast<double>(cfg_.tick.v);
-        if (!enabled_ || !feed_ok_ || risk_.kill_switch().tripped()) return;
+        if (risk_.kill_switch().tripped()) [[unlikely]] {
+            pull_quotes(ts);  // an order still in flight when the switch tripped could not be cancelled then
+            return;
+        }
+        if (!enabled_ || !feed_ok_) return;
         if (!fair_.valid || caution_ >= 2) { pull_quotes(ts); return; }
         const bool toxic = toxicity_.update(ts, mid(others));
         // Portfolio skew: lean against the book's net exposure, not only this name's inventory.
@@ -300,6 +304,13 @@ public:
         risk_.kill_switch().trip();
         journal_.record({ts, JournalKind::KillSwitch, Side::Buy, 0, {}, {}, {}});
         pull_quotes(ts);
+    }
+
+    // Crash recovery, before trading: the books the journal proves, and the last order id used (ids never repeat).
+    void restore(const Position& p, std::uint64_t last_order_id) noexcept {
+        position_ = p;
+        last_id_ = last_order_id;
+        dirty_ = true;
     }
 
     // Cross the spread to get flat, e.g. before the close. Returns false if nothing to do.

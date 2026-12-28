@@ -26,6 +26,7 @@ enum class MsgType : std::uint32_t {
     Params = 5,
     Heartbeat = 6,
     CommandAck = 7,
+    Resync = 8,  // the engine is about to resend symbols, parameters and every fill: forget what you had
     // warm -> engine (control ring)
     CmdEnable = 101,
     CmdKill = 102,
@@ -34,6 +35,7 @@ enum class MsgType : std::uint32_t {
     CmdFlatten = 105,
     CmdSetSpeed = 106,
     CmdSetOverlay = 107,
+    CmdHello = 108,  // the warm path (re)attached: answer with Resync (layout CmdSimple, no ack)
 };
 
 inline constexpr std::uint16_t kAllSymbols = 0xFFFF;
@@ -82,7 +84,7 @@ struct Fill {
     std::uint16_t sym_id;       //  8
     std::uint8_t side;          // 10 0 buy, 1 sell
     std::uint8_t taker;         // 11
-    std::uint32_t pad;          // 12
+    std::uint32_t resent;       // 12 1 = sent before (resync): rebuild positions from it, do not store it again
     std::uint64_t order_id;     // 16
     std::int64_t price;         // 24
     std::int64_t qty;           // 32
@@ -121,6 +123,12 @@ struct Heartbeat {
     std::uint32_t done;         // 44 replay finished
 };
 static_assert(sizeof(Heartbeat) == 48);
+
+struct Resync { std::uint64_t generation; std::int64_t ts; };
+static_assert(sizeof(Resync) == 16);
+
+// Event.detail for JournalKind::KillSwitch: 0 tripped, 1 re-armed, and two causes only the engine knows.
+inline constexpr std::uint8_t kKillWarmLost = 2, kKillRecovered = 3;
 
 struct CommandAck {
     std::uint64_t cmd_seq;      //  0
