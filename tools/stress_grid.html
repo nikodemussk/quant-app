@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stress grid</title>
+<style>
+:root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--line:#e7e7e7;--neg:#dc3c3d;--pos:#257de0;--mid:#efefef;
+ --n3:#ec4647;--n2:#f28a8a;--n1:#f8c4c4;--p1:#b6d5f8;--p2:#6aabf1;--p3:#257de0;--on3:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#303030;--mid:#383838;
+ --n3:#eb6263;--n2:#a84344;--n1:#6b3536;--p1:#24446b;--p2:#2460a3;--p3:#338ced;--on3:#0b0b0b}}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:960px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 2px}
+p{margin:4px 0 12px;color:var(--ink2)}section{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px;margin:16px 0}
+.filters{display:flex;gap:16px;flex-wrap:wrap;margin:16px 0}label{color:var(--ink2);font-size:13px}select{display:block;margin-top:4px;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+.scroll{overflow-x:auto}table{border-collapse:separate;border-spacing:2px;width:100%;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--ink2);font-size:13px;padding:4px 6px;text-align:right;white-space:nowrap}td{padding:8px 6px;text-align:right;border-radius:4px;white-space:nowrap}
+td:hover,td:focus{outline:2px solid var(--ink)}
+.key{display:flex;gap:2px;align-items:center;font-size:13px;color:var(--ink2);margin-top:10px;flex-wrap:wrap}.key i{width:26px;height:12px;border-radius:3px}.key span{margin:0 8px}
+#tip{position:fixed;pointer-events:none;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:13px;box-shadow:0 2px 10px #0003;display:none;max-width:260px}
+</style></head><body><main>
+<h1>Where the strategy stops making money</h1><p id="label"></p>
+<div class="filters"><label>Market impact<select id="imp"></select></label><label>SEC and FINRA sale fees<select id="fee"></select></label></div>
+<section><h2>Net PnL by latency and maker rebate</h2><p>USD over the whole sample. Rows: decision-to-venue latency. Columns: rebate in cents a share.</p>
+<div class="scroll"><table id="net"></table></div>
+<div class="key"><span>loss</span><i style="background:var(--n3)"></i><i style="background:var(--n2)"></i><i style="background:var(--n1)"></i><i style="background:var(--mid)"></i><i style="background:var(--p1)"></i><i style="background:var(--p2)"></i><i style="background:var(--p3)"></i><span>profit</span><span id="scale"></span></div></section>
+<section><h2>Break-even rebate</h2><p>Cents a share needed to end at zero, for the sale fees chosen above. Lower is safer; a negative number means it is profitable with no rebate at all.</p>
+<div class="scroll"><table id="be"></table></div></section>
+</main><div id="tip" role="status"></div>
+<script>
+const D=/*DATA*/null,$=i=>document.getElementById(i),usd=v=>(v<0?'−$':'$')+Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:0});
+const lat=v=>v>=1000?v/1000+' ms':v+' µs',imp=v=>v?v+' s half-life':'None',max=Math.max(1,...Object.values(D.net).map(Math.abs));
+$('label').textContent=D.label;$('scale').textContent='darkest = '+usd(max)+' either way, the same scale for every filter';
+D.imp.forEach(v=>$('imp').add(new Option(imp(v),v)));D.fee.forEach(v=>$('fee').add(new Option(v===0?'None':v===1?'As today':v+'× today',v)));
+if(D.fee.includes(1))$('fee').value=1;
+const cell=(t,bg,fg,tip)=>{const c=document.createElement('td');c.textContent=t;c.tabIndex=0;if(bg)c.style.background=bg;if(fg)c.style.color=fg;
+ const show=(x,y)=>{const e=$('tip');e.textContent=tip;e.style.display='block';e.style.left=Math.min(x+14,innerWidth-e.offsetWidth-8)+'px';e.style.top=Math.min(y+14,innerHeight-e.offsetHeight-8)+'px'};
+ c.onmousemove=e=>show(e.clientX,e.clientY);c.onfocus=()=>{const r=c.getBoundingClientRect();show(r.left,r.bottom)};c.onmouseleave=c.onblur=()=>$('tip').style.display='none';return c};
+const color=v=>{const s=Math.abs(v)/max,k=s<.02?0:s<.25?1:s<.6?2:3;return k?['var(--'+(v<0?'n':'p')+k+')',k===3?'var(--on3)':'var(--ink)']:['var(--mid)','var(--ink)']};
+const head=(t,first,cols)=>{t.replaceChildren();const r=t.createTHead().insertRow();[first,...cols].forEach(c=>{const h=document.createElement('th');h.scope='col';h.textContent=c;r.append(h)});return t.createTBody()};
+function draw(){const i=$('imp').value,f=$('fee').value;let b=head($('net'),'Latency',D.reb.map(r=>r.toFixed(2)+'¢'));
+ D.lat.forEach(l=>{const r=b.insertRow(),h=document.createElement('th');h.scope='row';h.textContent=lat(l);r.append(h);
+  D.reb.forEach(c=>{const v=D.net[[l,i,f,c].join('|')];r.append(cell(usd(v),...color(v),`${usd(v)} at ${lat(l)}, rebate ${c.toFixed(2)}¢, impact ${imp(+i).toLowerCase()}, sale fees ×${f}`))})});
+ b=head($('be'),'Latency',D.imp.map(v=>v?'Impact '+v+' s':'No impact'));
+ D.lat.forEach(l=>{const r=b.insertRow(),h=document.createElement('th');h.scope='row';h.textContent=lat(l);r.append(h);
+  D.imp.forEach(m=>{const v=D.be[[l,m,f].join('|')],t=v===null?'no fills':v.toFixed(3)+'¢';r.append(cell(t,'','',`Break-even ${t} at ${lat(l)}, impact ${imp(m).toLowerCase()}`))})})}
+$('imp').onchange=$('fee').onchange=draw;draw();
+</script></body></html>
