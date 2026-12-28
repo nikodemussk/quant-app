@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk break-even calculator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* layout: inputs in a left rail, the daily waterfall and verdict on the right, the per-name table below */
+  --bg: #f4f5f2; --panel: #ffffff; --ink: #1c2422; --muted: #5d6b66; --line: #d9ddd6; --accent: #0b6e69;
+  --good: #1b7a43; --bad: #b3261e; --warn: #9a6400;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121615; --panel: #1a201f; --ink: #e7ece9; --muted: #94a39d; --line: #2c3533; --accent: #4fc1b8; --good: #5ecb8b; --bad: #ff8a80; --warn: #e2b04a; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #121615; --panel: #1a201f; --ink: #e7ece9; --muted: #94a39d; --line: #2c3533; --accent: #4fc1b8; --good: #5ecb8b; --bad: #ff8a80; --warn: #e2b04a; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); padding: 24px 16px 48px; }
+main { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+h1 { font-size: 24px; font-weight: 600; margin: 0; text-wrap: balance; }
+h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; }
+p { margin: 0; max-width: 68ch; }
+.lede { color: var(--muted); }
+.cols { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; gap: 20px; align-items: start; }
+@media (max-width: 820px) { .cols { grid-template-columns: 1fr; } }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px; }
+.stack { display: flex; flex-direction: column; gap: 20px; }
+label { display: grid; grid-template-columns: 1fr 118px; gap: 10px; align-items: center; font-size: 14px; padding: 5px 0; }
+label small { display: block; color: var(--muted); font-size: 12px; }
+input, select { font: 14px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; width: 100%; }
+select { font-family: var(--body); }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+label.wide { grid-template-columns: 1fr; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.verdict { display: flex; flex-wrap: wrap; gap: 24px; align-items: baseline; }
+.big { font: 500 34px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.pos { color: var(--good); } .neg { color: var(--bad); } .muted { color: var(--muted); }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 10px; border: 1px solid currentColor; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+tr.total td { font-weight: 600; border-top: 2px solid var(--ink); border-bottom: none; }
+.bar { height: 8px; border-radius: 2px; background: var(--good); min-width: 1px; }
+.bar.neg { background: var(--bad); }
+.barcell { width: 34%; }
+.scroll { overflow-x: auto; }
+.note { font-size: 13px; color: var(--muted); max-width: 80ch; }
+.note a { color: var(--accent); }
+th.r, td.r { text-align: right; }
+</style>
+</head>
+<body>
+<main>
+  <header class="stack" style="gap:8px">
+    <h1>Desk break-even calculator</h1>
+    <p class="lede">What the market-making desk would keep per day and per month after rebates, regulatory fees and running costs. Trading results come from the replay of three Nasdaq days (30 Jan, 30 Jul, 30 Dec 2019) at 50 µs; everything else is an input you can change.</p>
+  </header>
+
+  <div class="cols">
+    <div class="stack">
+      <section>
+        <h2>Backtest scenario</h2>
+        <label for="universe">Names quoted<select id="universe"><option value="desk">Desk list (45 names)</option><option value="all">All 51 tested</option><option value="pos">Only names that pay under these inputs</option></select></label>
+        <label for="impact">Fill model<select id="impact"><option value="none">No market impact</option><option value="60" selected>Impact, 60 s half-life</option><option value="600">Impact, 10 min half-life</option></select></label>
+        <label for="haircut">Live haircut on trading result, %<small>for everything the replay cannot see</small><input id="haircut" type="number" min="0" max="100" step="5" value="0"></label>
+      </section>
+      <section>
+        <h2>Maker rebate, ¢ per share</h2>
+        <label class="wide" for="tier"><select id="tier">
+          <option value="0.18,0.18,0.13">Nasdaq default rate (all other firms)</option>
+          <option value="0.20,0.20,0.20">Adds more than 0.10% of consolidated volume</option>
+          <option value="0.27,0.27,0.27">Adds more than 0.30%</option>
+          <option value="0.305,0.305,0.305">Adds more than 1.50% (top tier)</option>
+          <option value="0,0,0">No rebate</option>
+          <option value="custom">Custom</option></select></label>
+        <label for="rA">Tape A (NYSE-listed)<input id="rA" type="number" step="0.005" value="0.18"></label>
+        <label for="rB">Tape B (ETFs on Arca and others)<input id="rB" type="number" step="0.005" value="0.18"></label>
+        <label for="rC">Tape C (Nasdaq-listed)<input id="rC" type="number" step="0.005" value="0.13"></label>
+        <label for="tcv">US consolidated volume, bn shares/day<small>sets which tier the desk's volume reaches</small><input id="tcv" type="number" step="0.5" value="15"></label>
+        <p class="note" id="tiernote"></p>
+      </section>
+      <section>
+        <h2>Fees and costs</h2>
+        <label for="sec">SEC Section 31 fee, $ per $1m sold<input id="sec" type="number" step="0.1" value="20.60"></label>
+        <label for="taf">FINRA TAF, $ per share sold<input id="taf" type="number" step="0.00001" value="0.000195"></label>
+        <label for="clr">Clearing and other, $ per share traded<small>from your clearing firm's quote</small><input id="clr" type="number" step="0.00005" value="0"></label>
+        <label for="fixed">Fixed costs, $ per month<small>placeholder: colocation, market data, access, people</small><input id="fixed" type="number" step="1000" value="30000"></label>
+        <label for="days">Trading days per month<input id="days" type="number" step="1" value="21"></label>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section>
+        <h2>Result</h2>
+        <div class="verdict">
+          <div><div class="muted">Net per day</div><div class="big" id="netDay"></div></div>
+          <div><div class="muted">Net per month after fixed costs</div><div class="big" id="netMonth"></div></div>
+          <div><span class="pill" id="pill"></span></div>
+        </div>
+        <p class="note" id="be" style="margin-top:12px"></p>
+      </section>
+      <section>
+        <h2>Where a day's money goes</h2>
+        <div class="scroll"><table id="wf"><tbody></tbody></table></div>
+      </section>
+      <section>
+        <h2>By name, net per day under these inputs</h2>
+        <div class="scroll" style="max-height:420px; overflow-y:auto"><table id="names"><thead><tr><th>Name</th><th>Tape</th><th class="r">Shares/day</th><th class="r">Before rebate</th><th class="r">Rebate</th><th class="r">Reg. fees</th><th class="r">Net/day</th><th class="barcell"></th></tr></thead><tbody></tbody></table></div>
+      </section>
+    </div>
+  </div>
+
+  <section>
+    <h2>Read this before trusting the number</h2>
+    <p class="note">Three days of 2019 data is a small sample, and the desk list was chosen on those same days. The replay has no hidden-order model beyond trade-throughs and assumes 50 µs order latency. The impact options keep liquidity our fills would have displaced in the queue ahead of us; the half-life is an assumption, not a measurement. Tape assignments are by primary listing in 2019. Rebate tiers are abbreviated from the <a href="https://nasdaqtrader.com/Trader.aspx?id=PriceListTrading">Nasdaq price list</a> as read on 14 Nov 2026; several tiers have extra conditions, so check the rule book. Section 31 is the rate in force since 4 Apr 2026 (<a href="https://www.sec.gov/rules-regulations/fee-rate-advisories/2026-2">SEC advisory</a>); the TAF is FINRA's 2026 rate (<a href="https://www.finra.org/rules-guidance/rule-filings/sr-finra-2024-019/fee-adjustment-schedule">schedule</a>), which FINRA has proposed to pause for Oct to Dec 2026 and raise in 2027. Fixed costs and consolidated volume are placeholders. This is arithmetic on a simulation, not advice to trade.</p>
+  </section>
+</main>
+<script>
+// [symbol, tape, onDesk, noRebate$ (3 days) and maker shares for: no impact, 60 s, 10 min; sell notional $, sell shares (no impact)]
+const ROWS = [["INTC", "C", 1, -173.44, 222092, -211.07, 219519, -196.69, 217837, 5728636, 111356], ["CSCO", "C", 1, -42.5, 118340, -106.53, 116190, -16.08, 115485, 2951172, 59480], ["AMD", "C", 1, -440.68, 823495, -516.29, 774341, -703.97, 767437, 11741570, 413244], ["QQQ", "C", 1, 515.78, 552760, 504.1, 524530, 270.76, 518139, 49907777, 277129], ["SPY", "B", 0, -1497.66, 1423896, -1642.2, 1347592, -1897.81, 1335436, 201334339, 713598], ["PFE", "A", 1, 718.34, 492235, 630.5, 451390, 636.37, 440079, 9796887, 246370], ["T", "A", 1, 606.59, 238049, 511.86, 219988, 455.99, 211893, 3700882, 119555], ["BAC", "A", 1, 278.92, 85899, 197.29, 84460, 145.19, 80194, 1334900, 43025], ["CMCSA", "C", 1, 94.46, 139578, 74.53, 138887, 6.17, 135138, 2872143, 70006], ["TQQQ", "C", 0, -829.64, 515101, -871.75, 514324, -900.72, 510344, 16365534, 260009], ["SQQQ", "C", 1, 29.54, 47656, 32.34, 47058, 29.67, 44160, 491889, 24108], ["MU", "C", 0, -1092.92, 396475, -1192.25, 386219, -1066.85, 386163, 9026019, 199355], ["GE", "A", 1, 116.73, 44727, 84.66, 45443, 126.66, 44028, 220456, 22544], ["XLF", "B", 1, -7.76, 22313, -6.28, 22301, -3.76, 22313, 306753, 11200], ["F", "A", 1, 19.7, 12245, 4.0, 12745, 4.0, 12745, 57611, 6345], ["SIRI", "C", 1, 36.28, 24719, 42.1, 24806, 37.12, 23704, 75764, 12500], ["ORCL", "A", 1, 194.58, 152437, 148.24, 146089, 143.84, 145456, 4055915, 76713], ["KO", "A", 1, 163.48, 121017, 158.71, 114505, 117.06, 109289, 3078771, 60646], ["VZ", "A", 1, -227.51, 272365, -296.98, 264900, -285.33, 256910, 7495626, 136540], ["WFC", "A", 1, 186.29, 162518, 74.92, 156017, 124.44, 152935, 4150023, 81824], ["C", "A", 1, 187.22, 203878, 242.96, 193854, 240.31, 190069, 7077838, 102118], ["XOM", "A", 0, -425.14, 149348, -385.78, 147434, -480.88, 147147, 5415895, 74926], ["GM", "A", 1, -144.49, 99076, -108.83, 94013, -151.74, 92729, 1915416, 49732], ["FCX", "A", 1, 113.36, 61478, 96.26, 59048, 86.46, 56676, 352311, 30906], ["SNAP", "A", 1, 138.16, 99516, 47.32, 95920, 40.37, 94960, 740987, 50133], ["NOK", "A", 1, 59.24, 7759, 59.24, 7759, 59.29, 7745, 22804, 3959], ["HPQ", "A", 1, 62.44, 35980, 71.73, 34081, 60.4, 33560, 393768, 18210], ["MDLZ", "C", 1, 41.8, 98088, 57.38, 94462, 69.09, 93625, 2519237, 49265], ["TWTR", "A", 1, -316.04, 224882, -282.91, 218778, -261.71, 214196, 3949366, 112841], ["JD", "C", 1, -37.71, 182237, -97.31, 172889, -115.51, 171655, 2660210, 91592], ["NIO", "A", 1, 1021.5, 509967, 896.85, 472605, 837.57, 465030, 1101282, 255755], ["KR", "A", 1, 10.28, 61052, 11.17, 57387, -11.25, 55912, 807033, 30787], ["MS", "A", 1, -11.37, 166363, 53.02, 162144, 26.92, 157786, 3682557, 83619], ["USB", "A", 1, 234.96, 106705, 251.93, 102013, 210.1, 99009, 2946419, 53450], ["SCHW", "A", 1, -228.73, 192565, -252.03, 190272, -183.99, 184406, 4489616, 96731], ["ZNGA", "C", 1, 26.27, 7158, 26.33, 7154, 19.75, 7118, 21633, 3608], ["IWM", "B", 1, 69.17, 459066, 204.66, 438485, 38.14, 430046, 35627766, 230304], ["EEM", "B", 1, 227.84, 61751, 168.44, 63673, 166.02, 63010, 1327809, 31101], ["XLE", "B", 1, 77.03, 101298, 39.84, 97527, 84.9, 95452, 3149410, 50819], ["GDX", "B", 1, 201.0, 54463, 225.69, 55650, 197.05, 54929, 705484, 27803], ["EFA", "B", 1, 451.42, 47953, 441.23, 43665, 459.62, 44320, 1550273, 24186], ["FXI", "B", 1, 40.79, 41620, 36.69, 39889, 54.98, 41094, 889874, 20991], ["HYG", "B", 1, 98.3, 50604, 106.32, 49261, 134.64, 48197, 2181782, 25527], ["XLK", "B", 1, 188.22, 131109, 244.09, 122550, 186.63, 119527, 4887669, 65810], ["XLU", "B", 1, 114.22, 112439, 165.26, 107287, 138.16, 109213, 3344977, 56972], ["XLP", "B", 0, -73.43, 52305, -60.15, 52159, -26.83, 50979, 1492925, 26295], ["XLI", "B", 1, 158.37, 162783, 139.02, 157413, 119.2, 151865, 6152661, 82141], ["GLD", "B", 1, 418.21, 131421, 394.48, 125983, 413.23, 119568, 8640467, 65849], ["TLT", "C", 0, -153.94, 157685, -160.53, 151608, -151.28, 150032, 10124368, 79007], ["EWZ", "B", 1, 409.05, 148623, 288.19, 143887, 353.94, 139529, 3359099, 74581], ["XLV", "B", 1, 232.21, 172980, 72.4, 162339, 6.85, 161589, 7980015, 86775]];
+const DAYS = 3, $ = id => document.getElementById(id);
+const usd = (v, d = 0) => (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const cls = v => v < 0 ? 'neg' : 'pos';
+function inputs() {
+  const n = id => parseFloat($(id).value) || 0;
+  return { universe: $('universe').value, impact: $('impact').value, haircut: n('haircut') / 100, reb: { A: n('rA') / 100, B: n('rB') / 100, C: n('rC') / 100 },
+           sec: n('sec') * 1e-6, taf: n('taf'), clr: n('clr'), fixed: n('fixed'), days: n('days'), tcv: n('tcv') * 1e9 };
+}
+function perName(r, x) {
+  const k = x.impact === 'none' ? 3 : x.impact === '60' ? 5 : 7;
+  const maker = r[k + 1] / DAYS, scale = r[4] ? r[k + 1] / r[4] : 0;
+  const trading = r[k] / DAYS * (r[k] > 0 ? 1 - x.haircut : 1 + x.haircut);  // a haircut makes gains smaller and losses larger
+  const rebate = maker * x.reb[r[1]];
+  const reg = (r[9] * x.sec + r[10] * x.taf) * scale / DAYS;
+  const other = maker * x.clr;
+  return { sym: r[0], tape: r[1], desk: r[2], maker, trading, rebate, reg, other, net: trading + rebate - reg - other };
+}
+function compute() {
+  const x = inputs();
+  let rows = ROWS.map(r => perName(r, x));
+  if (x.universe === 'desk') rows = rows.filter(r => r.desk);
+  if (x.universe === 'pos') rows = rows.filter(r => r.net > 0);
+  const sum = f => rows.reduce((a, r) => a + r[f], 0);
+  const t = { maker: sum('maker'), trading: sum('trading'), rebate: sum('rebate'), reg: sum('reg'), other: sum('other'), net: sum('net') };
+  const month = t.net * x.days - x.fixed;
+  $('netDay').textContent = usd(t.net); $('netDay').className = 'big ' + cls(t.net);
+  $('netMonth').textContent = usd(month); $('netMonth').className = 'big ' + cls(month);
+  const pill = $('pill');
+  pill.textContent = month > 0 ? 'Covers its costs' : t.net > 0 ? 'Trades at a profit, does not cover fixed costs' : 'Loses money on trading alone';
+  pill.className = 'pill ' + (month > 0 ? 'pos' : t.net > 0 ? 'muted' : 'neg'); if (month <= 0 && t.net > 0) pill.style.color = 'var(--warn)'; else pill.style.color = '';
+  const beTrade = t.maker ? -(t.trading - t.reg - t.other) / t.maker * 100 : 0;
+  const beAll = t.maker ? -(t.trading - t.reg - t.other - x.fixed / Math.max(x.days, 1)) / t.maker * 100 : 0;
+  $('be').textContent = `${rows.length} names, ${Math.round(t.maker).toLocaleString('en-US')} maker shares a day. Break-even average rebate: ${Math.max(beTrade, 0).toFixed(3)}¢ a share to cover trading and regulatory fees, ${Math.max(beAll, 0).toFixed(3)}¢ to cover fixed costs as well.`;
+  const share = x.tcv ? t.maker / x.tcv * 100 : 0;
+  $('tiernote').textContent = `The desk adds about ${share.toFixed(3)}% of consolidated volume. The first volume tier starts above 0.10%, so ${share > 0.10 ? 'it would qualify for a volume tier' : 'on this volume alone it earns the default rate'}.`;
+  const wf = [['Trading result before rebates (spread captured less adverse moves and taker fees)', t.trading], ['Maker rebates', t.rebate], ['SEC and FINRA fees on sales', -t.reg], ['Clearing and other per-share costs', -t.other]];
+  const max = Math.max(...wf.map(w => Math.abs(w[1])), Math.abs(t.net), 1);
+  $('wf').tBodies[0].innerHTML = wf.map(w => `<tr><td>${w[0]}</td><td class="num ${cls(w[1])}">${usd(w[1])}</td><td class="barcell"><div class="bar ${w[1] < 0 ? 'neg' : ''}" style="width:${Math.abs(w[1]) / max * 100}%"></div></td></tr>`).join('')
+    + `<tr class="total"><td>Net per day</td><td class="num ${cls(t.net)}">${usd(t.net)}</td><td class="barcell"><div class="bar ${t.net < 0 ? 'neg' : ''}" style="width:${Math.abs(t.net) / max * 100}%"></div></td></tr>`
+    + `<tr><td class="muted">Fixed costs per trading day</td><td class="num neg">${usd(-x.fixed / Math.max(x.days, 1))}</td><td></td></tr>`;
+  rows.sort((a, b) => b.net - a.net);
+  const m2 = Math.max(...rows.map(r => Math.abs(r.net)), 1);
+  $('names').tBodies[0].innerHTML = rows.map(r => `<tr><td><strong>${r.sym}</strong></td><td>${r.tape}</td><td class="num">${Math.round(r.maker).toLocaleString('en-US')}</td><td class="num ${cls(r.trading)}">${usd(r.trading)}</td><td class="num">${usd(r.rebate)}</td><td class="num">${usd(-r.reg)}</td><td class="num ${cls(r.net)}">${usd(r.net)}</td><td class="barcell"><div class="bar ${r.net < 0 ? 'neg' : ''}" style="width:${Math.abs(r.net) / m2 * 100}%"></div></td></tr>`).join('');
+}
+$('tier').addEventListener('change', e => { if (e.target.value !== 'custom') { const [a, b, c] = e.target.value.split(','); $('rA').value = a; $('rB').value = b; $('rC').value = c; } compute(); });
+['rA', 'rB', 'rC'].forEach(id => $(id).addEventListener('input', () => { $('tier').value = 'custom'; }));
+document.querySelectorAll('input, select').forEach(el => el.addEventListener('input', compute));
+compute();
+</script>
+</body>
+</html>

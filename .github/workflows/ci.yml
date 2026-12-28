@@ -1,0 +1,38 @@
+# CI for the Quant App market maker. Hosted runners have no market data, so the golden replay,
+# pcap round trip and benchmark steps skip themselves there; run tools/ci.sh on the machine that has
+# data/itch/subsets (this PC, or a self-hosted runner) for the full gate, including the bench gate.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-13 libgtest-dev zlib1g-dev
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: CI script
+        env:
+          CXX: g++-13
+          SAN_CXX: g++-13
+          FUZZ_ITERATIONS: "1000"
+          FUZZ_SEED: ${{ github.run_number }}
+        run: bash tools/ci.sh
+
+  windows-build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure

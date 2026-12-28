@@ -1,0 +1,20 @@
+# Build output
+build*/
+!warm/build.sh
+bin/
+warm/out/
+node_modules/
+__pycache__/
+
+# Market data and run output (large, and Nasdaq/LOBSTER files are not ours to redistribute)
+data/*
+!data/lobster/
+data/lobster/*
+!data/lobster/README.txt
+results/
+run/
+
+# Local leftovers
+_sync*/
+*.tmp
+.env

@@ -1,0 +1,8 @@
+# Scheduled events for live or paper trading. You maintain this file: release times come from the Fed, BLS and
+# company investor-relations calendars. One line per event:
+# date,time,zone,scope,kind,level,before_min,after_min,title
+#   scope  ALL or a symbol        kind  MACRO or EARNINGS        level  1 caution, 2 pause
+# Example (remove the leading # and set real dates):
+# 2027-01-27,14:00,America/New_York,ALL,MACRO,2,2,10,FOMC statement
+# 2027-01-08,08:30,America/New_York,ALL,MACRO,1,1,5,US employment report
+date,time,zone,scope,kind,level,before_min,after_min,title

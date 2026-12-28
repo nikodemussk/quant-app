@@ -1,0 +1,5 @@
+# Scheduled events on the recorded days, so a replay shows the event overlay working on the day's own clock.
+# date,time,zone,scope,kind,level,before_min,after_min,title
+date,time,zone,scope,kind,level,before_min,after_min,title
+2019-01-30,14:00,America/New_York,ALL,MACRO,2,2,5,FOMC statement (rates unchanged; "patient" on further moves)
+2019-01-30,14:30,America/New_York,ALL,MACRO,1,0,15,Fed Chair press conference

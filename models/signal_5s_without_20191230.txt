@@ -1,0 +1,14 @@
+# ridge on all features, fitted without 20191230
+horizon_s 5.000
+intercept -0.00029103
+clamp_ticks 2.000
+w imb1 0.21031088
+w imb1_one_tick 0.11472699
+w imb3 0.07147472
+w ofi_1s 0.01572868
+w ofi_10s 0.00018929
+w tfi_1s -0.02874848
+w tfi_10s 0.00217942
+w momentum_5s 0.03565876
+w spread_extra 0.10278625
+w micro_dev 0.09521407

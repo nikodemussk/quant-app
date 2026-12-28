@@ -1,0 +1,31 @@
+// Market Data context: one order-book event as the venue reported it, independent of feed format.
+// ITCH and LOBSTER adapters both translate into this, so the simulated venue and the replay
+// session never depend on a particular feed.
+#pragma once
+
+#include <cstdint>
+
+#include "domain/shared_kernel/types.hpp"
+
+namespace qa {
+
+enum class MarketEventType : std::uint8_t {
+    Submit = 1,         // a displayed limit order joined the book
+    PartialCancel = 2,  // part of a resting order was cancelled
+    Delete = 3,         // the rest of a resting order was cancelled
+    Execute = 4,        // a displayed resting order traded
+    ExecuteHidden = 5,  // a non-displayed resting order traded
+    Cross = 6,          // auction print
+    Halt = 7            // trading halted or paused
+};
+
+struct MarketEvent {
+    Timestamp ts;
+    MarketEventType type;
+    Side side;  // side of the resting order the event refers to
+    Price price;
+    Qty qty;
+    std::uint64_t order_id;
+};
+
+}  // namespace qa

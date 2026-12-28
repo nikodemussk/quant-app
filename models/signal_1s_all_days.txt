@@ -1,0 +1,14 @@
+# ridge on all features, fitted on 
+horizon_s 1.000
+intercept -0.00361018
+clamp_ticks 2.000
+w imb1 0.15485149
+w imb1_one_tick 0.06434658
+w imb3 0.02548483
+w ofi_1s 0.01941789
+w ofi_10s -0.00158203
+w tfi_1s -0.01203440
+w tfi_10s 0.00160937
+w momentum_5s 0.00932956
+w spread_extra 0.01892698
+w micro_dev 0.08379143

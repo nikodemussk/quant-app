@@ -1,0 +1,6 @@
+# Benchmark baseline for QA_BENCH_GATE=1 (tools/ci.sh): metric and value in ns, measured on the
+# i7-7700HQ laptop (Linux VM, AAPL 2019-07-30 subset). A run more than 10% above a value fails.
+# Re-baseline only on the same machine, on mains power, with Turbo off for benchmark runs.
+md_p50_ns 124
+md_p99_ns 490
+ring_local_p50_ns 10

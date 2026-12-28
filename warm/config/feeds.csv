@@ -1,0 +1,5 @@
+# name,kind,url: RSS or Atom feeds polled once a minute. kind MACRO applies to every symbol; NEWS is tagged with
+# a symbol when the headline mentions one of the phrases in news_queries.csv. Add company newsrooms here.
+# Run IngestCheck (see README) after editing: it fetches each feed once and says what it found.
+fed-press,MACRO,https://www.federalreserve.gov/feeds/press_all.xml
+sec-press,NEWS,https://www.sec.gov/news/pressreleases.rss

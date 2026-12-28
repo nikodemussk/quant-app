@@ -1,0 +1,34 @@
+# symbol,phrase: the phrase searched for in news (GDELT) and looked for in feed headlines. ETFs are left out.
+INTC,Intel
+CSCO,Cisco
+AMD,AMD
+PFE,Pfizer
+T,AT&T
+BAC,Bank of America
+CMCSA,Comcast
+MU,Micron
+GE,General Electric
+F,Ford Motor
+SIRI,Sirius XM
+AAPL,Apple
+MSFT,Microsoft
+ORCL,Oracle
+KO,Coca-Cola
+VZ,Verizon
+WFC,Wells Fargo
+C,Citigroup
+XOM,Exxon
+GM,General Motors
+FCX,Freeport-McMoRan
+SNAP,Snap Inc
+NOK,Nokia
+HPQ,HP Inc
+MDLZ,Mondelez
+TWTR,Twitter
+JD,JD.com
+NIO,NIO
+KR,Kroger
+MS,Morgan Stanley
+USB,U.S. Bancorp
+SCHW,Charles Schwab
+ZNGA,Zynga
