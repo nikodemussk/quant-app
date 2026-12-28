@@ -1,5 +1,10 @@
 package com.quantapp.warm.app;
 
+import com.quantapp.warm.alert.*;
+import com.quantapp.warm.auth.Auth;
+import com.quantapp.warm.auth.UserAdmin;
+import com.quantapp.warm.auth.UserStore;
+import com.quantapp.warm.backtest.BacktestStore;
 import com.quantapp.warm.control.AuditLog;
 import com.quantapp.warm.control.ControlPlane;
 import com.quantapp.warm.ingest.*;
@@ -9,7 +14,11 @@ import com.quantapp.warm.model.Model;
 import com.quantapp.warm.model.Model.*;
 import com.quantapp.warm.position.PositionKeeper;
 import com.quantapp.warm.refdata.ReferenceData;
+import com.quantapp.warm.report.DailyReport;
+import com.quantapp.warm.report.SessionStats;
 import com.quantapp.warm.risk.RiskAggregator;
+import com.quantapp.warm.session.SessionRecorder;
+import com.quantapp.warm.session.SessionStore;
 import com.quantapp.warm.tickstore.TickStore;
 import com.quantapp.warm.web.Json;
 import com.quantapp.warm.web.WebServer;
@@ -66,6 +75,18 @@ public final class WarmApp implements AutoCloseable {
     private final ArrayDeque<Map<String, Object>> info = new ArrayDeque<>();
     public static final String REPLAY_SOURCE = "replay-calendar";
 
+    // Alerts, recording and the daily report. All optional: the defaults do nothing.
+    private AlertService alerts = AlertService.off();
+    private SessionRecorder recorder;
+    private final SessionStats stats = new SessionStats();
+    private final ConcurrentLinkedQueue<AuditLog.Entry> audited = new ConcurrentLinkedQueue<>();
+    private final LocalDate sessionDate;
+    private boolean wasConnected, finalReportWritten;
+
+    public void attachAlerts(AlertService a) { alerts = a; }
+
+    public void attachRecorder(SessionRecorder r) { recorder = r; }
+
     public void attachIngest(IngestService ingest, EventRules rules, String actMode) {
         this.ingest = ingest;
         this.rules = rules;
@@ -119,13 +140,19 @@ public final class WarmApp implements AutoCloseable {
         this.positions = positions;
         this.risk = risk;
         this.tickStore = tickStore;
+        this.sessionDate = sessionDate;
+        audit.onEntry(audited::add);
         this.sessionMidnight = sessionDate.atStartOfDay(ZoneId.of("America/New_York"));
     }
 
     // ---- event loop ---------------------------------------------------------------------------------
     public void run() {
-        long lastPublish = 0, lastFlush = 0;
+        long lastPublish = 0, lastFlush = 0, engineGeneration = -1;
+        telemetry.skipBacklog();  // meant for a previous warm path; the engine resends its state after CMD_HELLO
         while (running) {
+            control.beat();  // the engine's watchdog: this loop is alive
+            long g = control.generation();
+            if (g != engineGeneration && control.write(Wire.CMD_HELLO, Wire.simple(0))) engineGeneration = g;
             int n = telemetry.read(this::onRecord, 4096);
             telemetryRecords += n;
             FutureTask<?> t;
@@ -138,6 +165,7 @@ public final class WarmApp implements AutoCloseable {
                     if (tickStore instanceof TickStore.FileStore f) f.flush();
                     else if (tickStore instanceof TickStore.QuestDbStore q) q.flush();
                 } catch (Exception e) { /* reported through describe() */ }
+                watch();
                 lastFlush = now;
             }
             if (n == 0 && cmds == 0) LockSupport.parkNanos(200_000);
@@ -181,16 +209,26 @@ public final class WarmApp implements AutoCloseable {
             case Wire.FILL -> {
                 Fill f = Wire.fill(b);
                 positions.onFill(f);
-                tickStore.fill(sym(f.symId()), epochNs(f.ts()), f.buy(), f.taker(), f.price() / Model.PRICE_SCALE, f.qty(), f.positionAfter());
+                if (!Wire.resent(b)) {  // a resync resends the day's fills to rebuild positions; everything below counts each fill once
+                    stats.onFill(f);
+                    if (recorder != null)
+                        recorder.log(f.ts(), "fill", sym(f.symId()), Map.of("side", f.buy() ? "buy" : "sell", "liquidity", f.taker() ? "take" : "make",
+                                "price", f.price() / Model.PRICE_SCALE, "qty", f.qty(), "position", f.positionAfter()));
+                    tickStore.fill(sym(f.symId()), epochNs(f.ts()), f.buy(), f.taker(), f.price() / Model.PRICE_SCALE, f.qty(), f.positionAfter());
+                }
                 push(fills, 200, Map.of("ts", clock(f.ts()), "symbol", sym(f.symId()), "side", f.buy() ? "buy" : "sell",
                         "liquidity", f.taker() ? "take" : "make", "price", f.price() / Model.PRICE_SCALE, "qty", f.qty(),
                         "position", f.positionAfter()));
             }
             case Wire.EVENT -> {
                 EngineEvent e = Wire.event(b);
+                if (e.kind() == JournalKind.FEED_GAP)
+                    alerts.raise(Alert.WARNING, "feed_gap", "feed:" + e.symId(), "Feed gap on " + sym(e.symId()), "Quotes pulled until the book is recovered.");
+                if (e.kind() == JournalKind.FEED_RECOVERED) alerts.clear("feed:" + e.symId());
                 addEvent(e.ts(), sym(e.symId()), e.kind() == null ? "event" : e.kind().name().toLowerCase(), e.describe());
                 tickStore.event(sym(e.symId()), epochNs(e.ts()), e.kind() == null ? "event" : e.kind().name().toLowerCase(), e.describe());
             }
+            case Wire.RESYNC -> { positions.reset(); fills.clear(); }
             case Wire.HEARTBEAT -> heartbeat = Wire.heartbeat(b);
             case Wire.COMMAND_ACK -> {
                 CommandAck a = Wire.ack(b);
@@ -204,12 +242,21 @@ public final class WarmApp implements AutoCloseable {
     private void onSnapshot(Snapshot s) {
         SymbolView v = symbols.computeIfAbsent(s.symId(), k -> new SymbolView());
         v.snap = s;
-        positions.reconcile(s).ifPresent(br -> addEvent(s.ts(), sym(s.symId()), "break",
-                String.format("reconciliation break on %s: warm %.2f vs engine %.2f", br.what(), br.warm(), br.engine())));
+        positions.reconcile(s).ifPresent(br -> {
+            String text = String.format("reconciliation break on %s: warm %.2f vs engine %.2f", br.what(), br.warm(), br.engine());
+            addEvent(s.ts(), sym(s.symId()), "break", text);
+            alerts.raise(Alert.CRITICAL, "reconciliation", "break:" + s.symId(), "Reconciliation break on " + sym(s.symId()), text);
+        });
         boolean anyKilled = symbols.values().stream().anyMatch(x -> x.snap != null && x.snap.has(Snapshot.KILLED));
         if (engineKilled && !anyKilled) { riskKillSent = false; risk.resetPeak(); }
+        if (anyKilled && !engineKilled)
+            alerts.raise(Alert.CRITICAL, "kill_switch", "kill", "Kill switch tripped", "Every quote is pulled. A person must re-arm it.");
+        if (!anyKilled && engineKilled) alerts.clear("kill");
         engineKilled = anyKilled;
         String breach = risk.onSnapshot(s);
+        stats.onSnapshot(s, risk.status());
+        if (recorder != null) recorder.snapshot(sym(s.symId()), s, v.params);
+        if (breach != null) alerts.raise(Alert.CRITICAL, "limit_breach", "breach", "Firm risk limit breached", breach);
         if (breach != null && !riskKillSent && !anyKilled) {
             riskKillSent = true;
             controlPlane.kill(ControlPlane.SYSTEM, "aggregate risk: " + breach);
@@ -224,7 +271,145 @@ public final class WarmApp implements AutoCloseable {
     }
 
     private void addEvent(long ts, String symbol, String kind, String text) {
+        stats.onEvent(kind);
+        if (recorder != null) recorder.log(ts, "event", "FIRM".equals(symbol) || "-".equals(symbol) ? "*" : symbol, Map.of("kind", kind, "text", text));
         push(events, 300, Map.of("wallMs", System.currentTimeMillis(), "ts", clock(ts), "symbol", symbol, "kind", kind, "text", text));
+    }
+
+    /** Once a second: connection, limits close to full, new audit entries, flushing, and the report when the day ends. */
+    private void watch() {
+        long beat = telemetry.producerHeartbeatNs();
+        boolean connected = beat > 0 && System.currentTimeMillis() * 1_000_000L - beat < 3_000_000_000L;
+        boolean over = heartbeat != null && heartbeat.done();
+        if (wasConnected && !connected && !over) {
+            addEvent(heartbeat == null ? 0 : heartbeat.ts(), "FIRM", "disconnect", "the engine stopped reporting");
+            alerts.raise(Alert.CRITICAL, "engine_disconnect", "engine", "Engine not responding", "No telemetry for 3 seconds; its orders may still be live.");
+        }
+        if (connected && !wasConnected) alerts.clear("engine");
+        wasConnected = connected;
+        for (Map<String, Object> u : limitUsage(false)) {
+            double used = (Double) u.get("used");
+            if (used >= 0.8 && used <= 1)
+                alerts.raise(Alert.WARNING, "limit_warning", "near:" + u.get("limit"), "Close to a firm limit",
+                        String.format("%s is at %.0f%% of its limit.", u.get("limit"), 100 * used));
+        }
+        AuditLog.Entry e;
+        while ((e = audited.poll()) != null)
+            if (recorder != null)
+                recorder.log(heartbeat == null ? 0 : heartbeat.ts(), "audit", "*", Map.of("operator", e.operator(), "action", e.action(),
+                        "detail", e.detail() == null ? "" : e.detail(), "outcome", e.outcome()));
+        if (over && !finalReportWritten) { finalReportWritten = true; writeReport(true); }
+        if (recorder != null) recorder.flush();
+    }
+
+    /** Peak (or current) use of each firm-wide limit. */
+    private List<Map<String, Object>> limitUsage(boolean peak) {
+        RiskAggregator.Limits l = risk.limits();
+        RiskAggregator.Status s = risk.status();
+        String[] names = {"gross exposure, USD", "net exposure, USD", "drawdown, USD", "rejects per minute"};
+        double[] max = {l.maxGrossUsd(), l.maxNetUsd(), l.maxDrawdownUsd(), l.maxRejectsPerMinute()};
+        double[] v = peak ? new double[]{stats.peakGross, stats.peakNet, stats.peakDrawdown, stats.peakRejects}
+                : new double[]{s.grossUsd(), Math.abs(s.netUsd()), s.drawdownUsd(), s.rejectsPerMinute()};
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (int i = 0; i < names.length; i++) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("limit", names[i]);
+            m.put(peak ? "peak" : "now", v[i]);
+            m.put("max", max[i]);
+            m.put("used", max[i] > 0 ? v[i] / max[i] : 0.0);
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** The daily report as data (on the loop thread). */
+    public Map<String, Object> report(boolean isFinal) {
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("sessionDate", sessionDate.toString());
+        r.put("sessionId", recorder == null ? null : recorder.id());
+        r.put("generatedUtc", Instant.now().toString());
+        r.put("clock", heartbeat == null ? "–" : clock(heartbeat.ts()));
+        r.put("final", isFinal);
+        List<Object> syms = new ArrayList<>();
+        double net = 0, fees = 0;
+        long shares = 0, nFills = 0;
+        for (var en : symbols.entrySet()) {
+            if (en.getValue().info == null) continue;
+            PositionKeeper.Book b = positions.book(en.getKey());
+            SessionStats.PerSymbol p = stats.symbols.getOrDefault(en.getKey(), new SessionStats.PerSymbol());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("symbol", sym(en.getKey()));
+            m.put("netPnlUsd", b.netPnlUsd());
+            m.put("feesUsd", b.feesUsd);
+            m.put("fills", b.fills);
+            m.put("makerShares", b.makerShares);
+            m.put("takerShares", b.takerShares);
+            m.put("position", b.position);
+            m.put("peakAbsPosition", p.peakAbsPosition);
+            m.put("positionLimit", en.getValue().params == null ? null : en.getValue().params.riskMaxPosition());
+            m.put("markoutCentsPerShare", p.markedShares == 0 ? null : 100 * p.markoutUsd / p.markedShares);
+            m.put("fillsWithoutMarkout", p.unmarkedFills);
+            syms.add(m);
+            net += b.netPnlUsd();
+            fees += b.feesUsd;
+            shares += b.makerShares + b.takerShares;
+            nFills += b.fills;
+        }
+        Map<String, Object> total = new LinkedHashMap<>();
+        total.put("netPnlUsd", net);
+        total.put("feesUsd", fees);
+        total.put("fills", nFills);
+        total.put("shares", shares);
+        r.put("total", total);
+        r.put("symbols", syms);
+        List<SessionStats.Marked> worst = new ArrayList<>(stats.worst);
+        worst.removeIf(w -> w.usd() >= 0);
+        worst.sort(Comparator.comparingDouble(SessionStats.Marked::usd));
+        List<Object> wf = new ArrayList<>();
+        for (SessionStats.Marked w : worst) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("ts", clock(w.tsNs()));
+            m.put("symbol", sym(w.symId()));
+            m.put("side", w.buy() ? "buy" : "sell");
+            m.put("liquidity", w.taker() ? "take" : "make");
+            m.put("qty", w.qty());
+            m.put("price", w.price() / Model.PRICE_SCALE);
+            m.put("markoutUsd", w.usd());
+            m.put("afterSeconds", w.afterSeconds());
+            wf.add(m);
+        }
+        r.put("worstFills", wf);
+        r.put("limits", limitUsage(true));
+        Map<String, Object> rec = new LinkedHashMap<>();
+        rec.put("checks", positions.reconciliations());
+        rec.put("breaks", positions.breaks().size());
+        try {
+            rec.put("auditProblem", AuditLog.verify(audit.path()));
+        } catch (java.io.IOException | RuntimeException e) {
+            rec.put("auditProblem", "could not be read");
+        }
+        r.put("reconciliation", rec);
+        List<Object> al = new ArrayList<>();
+        for (Alert a : alerts.history()) al.add(Map.of("wallMs", a.wallMs(), "severity", a.severity(), "kind", a.kind(), "title", a.title(), "text", a.text()));
+        r.put("alerts", al);
+        List<Object> acts = new ArrayList<>();
+        for (AuditLog.Entry e : audit.recent())
+            if (!Set.of("ack", "start", "login", "logout").contains(e.action()))
+                acts.add(Map.of("utc", e.utc(), "operator", e.operator(), "action", e.action(), "detail", e.detail() == null ? "" : e.detail(), "outcome", e.outcome()));
+        r.put("actions", acts);
+        r.put("eventCounts", new TreeMap<>(stats.eventCounts));
+        return r;
+    }
+
+    private void writeReport(boolean isFinal) {
+        if (recorder == null) return;
+        try {
+            Map<String, Object> r = report(isFinal);
+            recorder.report(Json.write(r), DailyReport.markdown(r));
+            System.out.println("warm path: daily report written to " + recorder.dir().resolve("report.md"));
+        } catch (java.io.IOException | RuntimeException e) {
+            System.err.println("warm path: daily report failed: " + e);
+        }
     }
 
     private static void push(ArrayDeque<Map<String, Object>> q, int max, Map<String, Object> m) {
@@ -320,6 +505,13 @@ public final class WarmApp implements AutoCloseable {
         st.put("events", new ArrayList<>(events));
         st.put("fills", new ArrayList<>(fills));
         st.put("tickStore", tickStore.describe());
+        st.put("alerts", alerts.status());
+        Map<String, Object> rec = new LinkedHashMap<>();
+        rec.put("id", recorder == null ? null : recorder.id());
+        rec.put("recording", recorder != null && recorder.stopped() == null);
+        rec.put("problem", recorder == null ? null : recorder.stopped());
+        rec.put("reportReady", finalReportWritten);
+        st.put("session", rec);
         Map<String, Object> inf = new LinkedHashMap<>();
         inf.put("enabled", ingest != null);
         inf.put("actMode", actMode);
@@ -362,6 +554,9 @@ public final class WarmApp implements AutoCloseable {
     public void close() throws java.io.IOException {
         running = false;
         if (ingest != null) ingest.close();
+        if (!finalReportWritten) writeReport(false);
+        if (recorder != null) recorder.close();
+        alerts.close();
         tickStore.close();
         audit.close();
         telemetry.close();
@@ -404,16 +599,42 @@ public final class WarmApp implements AutoCloseable {
             System.out.println("warm path: information layer on, " + svc.sources().size() + " sources, acting mode: " + act);
         }
         audit.record("system", "start", "warm path on port " + port + ", tick store: " + store.describe(), "ok");
-        WebServer web = new WebServer(app, port, console);
+        Path results = Path.of(a.getOrDefault("--results-dir", "results")), sessionsDir = Path.of(a.getOrDefault("--sessions-dir", "data/sessions"));
+        if (!"off".equals(a.getOrDefault("--record", "on")))
+            app.attachRecorder(new SessionRecorder(sessionsDir, date, Long.parseLong(a.getOrDefault("--session-max-mb", "1024")) << 20));
+        Properties ap = new Properties();
+        if (a.containsKey("--alerts")) try (var in = java.nio.file.Files.newBufferedReader(Path.of(a.get("--alerts")))) { ap.load(in); }
+        AlertService alertService = new AlertService(HttpSinks.fromConfig(ap, System.getenv()),
+                Long.parseLong(ap.getProperty("dedupe.seconds", "300").trim()) * 1000, Integer.parseInt(ap.getProperty("max.per.minute", "10").trim()),
+                2000, System::currentTimeMillis);
+        app.attachAlerts(alertService);
+        System.out.println("warm path: alerts " + (alertService.enabled() ? "go to " + alertService.status().get("sinks") : "off (no sink configured)"));
+        UserStore users = new UserStore(Path.of(a.getOrDefault("--users", UserAdmin.DEFAULT_FILE)));
+        Auth auth = new Auth(users, audit, (long) (Double.parseDouble(a.getOrDefault("--session-idle-min", "240")) * 60_000),
+                (long) (Double.parseDouble(a.getOrDefault("--session-max-hours", "12")) * 3_600_000), System::currentTimeMillis);
+        if (auth.noUsers())
+        {
+            String add = "  java -cp \"" + System.getProperty("java.class.path") + "\" com.quantapp.warm.auth.UserAdmin add ", in = " --users \"" + users.file() + "\"";
+            System.out.println("warm path: NO USERS in " + users.file() + ", so nobody can sign in. Create at least two (a limit increase needs a second person):\n"
+                    + add + "NAME --role trader" + in + "\n" + add + "OTHER --role approver" + in);
+        }
+        WebServer web = new WebServer(app, new WebServer.Config(port, console, auth, new BacktestStore(results), new SessionStore(sessionsDir),
+                a.containsKey("--allow-origin") ? Set.of(a.get("--allow-origin").split(",")) : Set.of(), "1".equals(a.get("--secure-cookie"))));
         web.start();
         System.out.println("warm path: console at http://localhost:" + port + "  (tick store: " + store.describe() + ")");
+        CountDownLatch closed = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            app.stop();
             web.stop();
+            app.stop();
+            try {
+                closed.await(8, TimeUnit.SECONDS);  // let the loop write its files, the report and the last alerts
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }));
         Thread loop = new Thread(app::run, "warm-loop");
         loop.start();
         loop.join();
-        app.close();
+        try { app.close(); } finally { closed.countDown(); }
     }
 }

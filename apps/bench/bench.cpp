@@ -1,6 +1,7 @@
 // Hot-path latency benchmark.
 //
 //   bench <itch_binaryfile> <symbol> [--cpu N] [--echo-cpu M] [--lobster-dir DIR] [--signal-model FILE]
+//        [--queue-hold 1] [--fee-mode opening]
 //
 // Path 1 (wire format): ITCH 5.0 message in memory -> decode -> L3 order store -> book
 //   -> microprice -> quote decision -> pre-trade risk -> OUCH 4.2 encode into the send buffer.
@@ -81,11 +82,13 @@ struct Sink {
     void on_message_end(Timestamp t) noexcept { mm->on_book_changed(t); }
 };
 
+QuotePolicy g_quote;  // optional: --queue-hold 1, --fee-mode opening
 SignalModel g_signal;  // optional: --signal-model FILE puts the drift model on the hot path
 
 MarketMakerConfig bench_config() {
     MarketMakerConfig c;
     c.signal = g_signal;
+    c.quote = g_quote;
     c.initial_var_per_sec = 65.0 * 65.0;
     c.risk.max_msgs_per_second = 1'000'000;  // the benchmark measures the path, not the throttle
     c.risk.collar_ticks = 1'000;
@@ -161,6 +164,8 @@ int main(int argc, char** argv) {
         g_signal = config::load_signal_model(a["--signal-model"]);
         std::printf("signal model %s on the hot path\n", a["--signal-model"].c_str());
     }
+    if (a.count("--queue-hold")) g_quote.queue.hold = a["--queue-hold"] == "1";
+    if (a.count("--fee-mode") && a["--fee-mode"] == "opening") g_quote.fee_mode = FeeMode::Opening;
     if (cpu >= 0) std::printf("pinned to logical CPU %d: %s\n", cpu, pin_current_thread(cpu) ? "yes" : "no");
 
     TscClock tsc;

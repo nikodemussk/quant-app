@@ -54,6 +54,7 @@ struct Order {
     OrderState state{OrderState::Idle};
     Price pending_price{Price::none()};  // target of an in-flight replace
     Qty pending_qty{};
+    bool cancel_chased{false};           // a cancel already follows the message in flight
 
     // Returns false on an illegal transition; the state is left unchanged.
     [[nodiscard]] bool transition(OrderState to) noexcept {

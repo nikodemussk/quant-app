@@ -4,10 +4,17 @@
 //   backtest --itch 07302019.NASDAQ_ITCH50.gz --symbols AAPL,MSFT [--subset-dir data/itch/subsets] [same options]
 //   gzip -dc DAY.gz | backtest --itch - --symbols AAPL,MSFT --subset-dir subsets --extract-only 1   (split a day fast)
 //            [--gamma 0.05] [--k 300] [--tau 30] [--qty 100] [--max-pos 1000] [--skew-ticks 3] [--rebate 0.0020] [--take-fee 0.0030]
+//            [--queue-hold 1 [--queue-hold-margin 0]] [--queue-max-loss 0.1] [--queue-adverse-ticks 0.5] [--queue-max-behind 3]
+//            [--fee-mode off|sale|opening [--rebate-weight 1]] [--tape-rebates 0.0018,0.0018,0.0013 --tapes FILE]
+//            [--auction 1 [--auction-send 15:54] [--auction-participation 0.1] [--auction-slippage-ticks 0] [--auction-fee 0.0016]]
+//            [--select 1 [--select-enter-spread 1.3] [--select-exit-spread 1.6] [--select-exit-markout -0.1] ...]
+//   backtest --portfolio DIR --symbols ... [--hedge ZSIDX [--hedge-threshold-usd 50000] [--hedge-target-usd 0] [--hedge-max-shares 10000]]
 //
 // For every *_message_N.csv / *_orderbook_N.csv pair in --dir it writes <symbol>_summary.json,
 // <symbol>_fills.csv and <symbol>_pnl.csv to --out, and prints a summary table.
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -17,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -91,11 +99,11 @@ void write_outputs(const fs::path& out, const std::string& sym, const BacktestCo
         std::fclose(f);
     }
     if (std::FILE* f = std::fopen((out / (sym + "_fills.csv")).string().c_str(), "w")) {
-        static const char* kReason[] = {"queue", "through", "hidden_through", "crossing_submit", "took"};
+        static const char* kReason[] = {"queue", "through", "hidden_through", "crossing_submit", "took", "auction"};
         std::fprintf(f, "time_s,side,price_usd,qty,liquidity,reason,imbalance_before,ticks_from_touch,level_others,queue_ahead,spread_ticks,alpha_ticks\n");
         for (const auto& x : r.fill_log)
             std::fprintf(f, "%.9f,%s,%.4f,%lld,%s,%s,%.3f,%d,%.0f,%.0f,%d,%.3f\n", x.ts.seconds(), x.side == Side::Buy ? "B" : "S",
-                         x.price.dollars(), (long long)x.qty.v, x.taker ? "take" : "make", kReason[x.reason < 5 ? x.reason : 0],
+                         x.price.dollars(), (long long)x.qty.v, x.reason == 5 ? "close" : x.taker ? "take" : "make", kReason[x.reason < 6 ? x.reason : 0],
                          static_cast<double>(x.imbalance_before), static_cast<int>(x.ticks_from_touch), static_cast<double>(x.level_others),
                          static_cast<double>(x.queue_ahead), static_cast<int>(x.spread_ticks), static_cast<double>(x.alpha_ticks));
         std::fclose(f);
@@ -107,6 +115,39 @@ void write_outputs(const fs::path& out, const std::string& sym, const BacktestCo
     }
 }
 
+// Maker rebate by tape (--tape-rebates A,B,C with --tapes FILE of "symbol,tape" lines). The rebate is part of the
+// fee schedule, so it changes both the PnL and, with --fee-mode on, the quotes. Without it every name gets --rebate.
+struct TapeFees {
+    std::map<std::string, char> tape;
+    double rebate[3]{0, 0, 0};  // USD per share for tapes A, B, C
+    bool on{false};
+    [[nodiscard]] BacktestConfig apply(BacktestConfig cfg, const std::string& sym) const {
+        if (!on) return cfg;
+        const auto it = tape.find(sym);
+        if (it == tape.end()) throw std::runtime_error("no tape given for " + sym + " (--tapes)");
+        cfg.mm.fees.maker_fee_e4 = -static_cast<std::int64_t>(std::llround(rebate[it->second - 'A'] * 10'000));
+        return cfg;
+    }
+};
+TapeFees g_tapes;
+
+TapeFees load_tapes(const std::string& file, const std::vector<double>& rebates) {
+    TapeFees t;
+    if (rebates.size() != 3) throw std::runtime_error("--tape-rebates needs three values: tape A, B and C");
+    std::copy(rebates.begin(), rebates.end(), t.rebate);
+    std::ifstream in(file);
+    if (!in) throw std::runtime_error("cannot open tape file '" + file + "' (--tapes)");
+    for (std::string l; std::getline(in, l);) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        const auto c = l.find(',');
+        if (l.empty() || l[0] == '#' || l == "symbol,tape") continue;
+        if (c == std::string::npos || c + 2 != l.size() || l[c + 1] < 'A' || l[c + 1] > 'C') throw std::runtime_error("bad tape line: " + l);
+        t.tape[l.substr(0, c)] = l[c + 1];
+    }
+    t.on = true;
+    return t;
+}
+
 // Fans one symbol's events out to several sessions (one per latency setting).
 struct Fan {
     std::vector<ReplaySession*> sessions;
@@ -114,6 +155,7 @@ struct Fan {
     void on_level(Side sd, Price p, Qty q) noexcept { for (auto* s : sessions) s->on_level(sd, p, q); }
     void on_level_delta(Side sd, Price p, Qty d) noexcept { for (auto* s : sessions) s->on_level_delta(sd, p, d); }
     void on_message_end(Timestamp t) noexcept { for (auto* s : sessions) s->on_message_end(t); }
+    void on_cross(const AuctionCross& c) noexcept { for (auto* s : sessions) s->on_cross(c); }
 };
 
 std::vector<std::string> split(const std::string& s) {
@@ -147,7 +189,7 @@ int run_itch(const std::string& path, const std::vector<std::string>& symbols, c
         Sym& s = syms[i];
         s.name = symbols[i];
         for (double lat : extract_only ? std::vector<double>{} : lats) {
-            BacktestConfig cfg = base;
+            BacktestConfig cfg = g_tapes.apply(base, s.name);
             cfg.venue.order_latency_ns = static_cast<std::int64_t>(lat * 1e3);
             s.sessions.push_back(std::make_unique<ReplaySession>(cfg));
             s.fan.sessions.push_back(s.sessions.back().get());
@@ -188,7 +230,7 @@ int run_itch(const std::string& path, const std::vector<std::string>& symbols, c
         if (s.locate == 0) { std::fprintf(stderr, "symbol %s not found in the stock directory\n", s.name.c_str()); continue; }
         if (extract_only) continue;
         for (std::size_t j = 0; j < lats.size(); ++j) {
-            BacktestConfig cfg = base;
+            BacktestConfig cfg = g_tapes.apply(base, s.name);
             cfg.venue.order_latency_ns = static_cast<std::int64_t>(lats[j] * 1e3);
             const BacktestResult r = s.sessions[j]->finish(Timestamp{last_ts + kNsPerSec});
             print_row(s.name, lats[j], r, secs);
@@ -201,7 +243,7 @@ int run_itch(const std::string& path, const std::vector<std::string>& symbols, c
 // Portfolio mode: all symbols of one day replayed together, merged by exchange timestamp, so the
 // cross-asset lead and the portfolio skew see what a live engine would see.
 int run_portfolio(const fs::path& dir, const std::vector<std::string>& symbols, const BacktestConfig& base, const fs::path& out,
-                  const std::string& leader, PortfolioConfig pc) {
+                  const std::string& leader, PortfolioConfig pc, const std::string& hedge_with, Qty hedge_max) {
     struct Sym {
         std::string name;
         std::vector<std::uint8_t> data;
@@ -219,12 +261,15 @@ int run_portfolio(const fs::path& dir, const std::vector<std::string>& symbols, 
         std::ifstream in(dir / (s.name + "_ITCH50.bin"), std::ios::binary);
         if (!in) { std::fprintf(stderr, "cannot open %s\n", (dir / (s.name + "_ITCH50.bin")).string().c_str()); return 1; }
         s.data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        s.rs = std::make_unique<ReplaySession>(base);
+        BacktestConfig cfg = g_tapes.apply(base, s.name);
+        if (s.name == hedge_with) { cfg.mm.hedge_max_position = hedge_max; pc.hedge_with = static_cast<int>(i); }
+        s.rs = std::make_unique<ReplaySession>(cfg);
         s.src = std::make_unique<itch::EventSource<ReplaySession>>(*s.rs, 1 << 17);
         sessions.push_back(s.rs.get());
         if (s.name == leader) pc.leader = static_cast<int>(i);
     }
     if (!leader.empty() && pc.leader < 0) { std::fprintf(stderr, "leader %s is not among the symbols\n", leader.c_str()); return 1; }
+    if (!hedge_with.empty() && pc.hedge_with < 0) { std::fprintf(stderr, "hedge instrument %s is not among the symbols\n", hedge_with.c_str()); return 1; }
     PortfolioCoordinator<ReplaySession> coord(pc, sessions);
     const auto t0 = std::chrono::steady_clock::now();
     std::int64_t last_ts = 0;
@@ -250,7 +295,23 @@ int run_portfolio(const fs::path& dir, const std::vector<std::string>& symbols, 
     for (auto& s : syms) {
         const BacktestResult r = s.rs->finish(Timestamp{last_ts + kNsPerSec});
         print_row(s.name, static_cast<double>(base.venue.order_latency_ns) / 1e3, r, secs);
-        write_outputs(out, s.name, base, r);
+        write_outputs(out, s.name, g_tapes.apply(base, s.name), r);
+        // What the optional portfolio features did; only written when one is on, so default output never changes.
+        if (base.mm.selection.enabled || pc.hedge_with >= 0 || base.session.auction_send_ns > 0) {
+            const auto& mm = s.rs->market_maker();
+            std::int64_t auction = 0, taken = 0;
+            double auction_usd = 0;
+            for (const auto& f : r.fill_log) {
+                if (f.reason == 5) { auction += f.qty.v; auction_usd += static_cast<double>(f.qty.v) * f.price.dollars(); }
+                else if (f.taker) taken += f.qty.v;
+            }
+            if (std::FILE* f = std::fopen((out / (s.name + "_features.json")).string().c_str(), "w")) {
+                std::fprintf(f, "{\"off_seconds\": %.0f, \"switches\": %ld, \"auction_shares\": %lld, \"auction_usd\": %.2f, \"taken_shares\": %lld, \"hedge_beta\": %.3f}\n",
+                             mm.selector().off_seconds(), mm.selector().switches(), (long long)auction, auction_usd, (long long)taken,
+                             pc.hedge_with >= 0 ? coord.hedge_beta(static_cast<std::size_t>(&s - syms.data())) : 0.0);
+                std::fclose(f);
+            }
+        }
     }
     return 0;
 }
@@ -284,6 +345,22 @@ int main(int argc, char** argv) {
     base.mm.quote.thin_exempt_reducing = get("--thin-exempt-reducing", "1") == "1";
     base.mm.quote.edge_gate = get("--edge-gate", "0") == "1";                 // R4, default off
     base.mm.quote.min_edge_ticks = std::stod(get("--min-edge-ticks", "0"));
+    // Queue value and fee-aware quoting, all default off (docs/QUOTING_EXPERIMENTS.md).
+    base.mm.quote.queue.hold = get("--queue-hold", "0") == "1";
+    base.mm.quote.queue.hold_margin_ticks = std::stod(get("--queue-hold-margin", "0"));
+    base.mm.quote.queue.gate = a.count("--queue-max-loss") > 0;
+    base.mm.quote.queue.max_loss_ticks = std::stod(get("--queue-max-loss", "0"));
+    base.mm.quote.queue.adverse_ticks = std::stod(get("--queue-adverse-ticks", "0.5"));
+    base.mm.quote.queue.max_behind_ticks = std::stoi(get("--queue-max-behind", "3"));
+    const std::string fee_mode = get("--fee-mode", "off");
+    if (fee_mode == "sale") base.mm.quote.fee_mode = FeeMode::AtSale;
+    else if (fee_mode == "opening") base.mm.quote.fee_mode = FeeMode::Opening;
+    else if (fee_mode != "off") { std::fprintf(stderr, "--fee-mode is off, sale or opening\n"); return 1; }
+    base.mm.quote.rebate_weight = std::stod(get("--rebate-weight", "1"));
+    if (a.count("--tape-rebates")) {
+        try { g_tapes = load_tapes(get("--tapes", ""), parse_list(a["--tape-rebates"])); }
+        catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return 1; }
+    }
     if (a.count("--signal-model")) base.mm.signal = config::load_signal_model(a["--signal-model"]);
     if (a.count("--signal-clamp")) base.mm.signal.clamp_ticks = std::stod(a["--signal-clamp"]);
     base.mm.toxicity.enabled = get("--toxicity", "0") == "1";
@@ -304,6 +381,29 @@ int main(int argc, char** argv) {
     base.venue.impact_half_life_s = std::stod(get("--impact-half-life-s", "0"));  // displaced-liquidity impact model
     base.venue.order_latency_ns = static_cast<std::int64_t>(std::stod(get("--latency-us", "50")) * 1e3);
     base.venue.report_latency_ns = static_cast<std::int64_t>(std::stod(get("--report-latency-us", "25")) * 1e3);
+    // Live symbol selection and the closing auction, default off (docs/PORTFOLIO_EXPERIMENTS.md).
+    base.mm.selection.enabled = get("--select", "0") == "1";
+    base.mm.selection.enter_spread_ticks = std::stod(get("--select-enter-spread", "1.3"));
+    base.mm.selection.exit_spread_ticks = std::stod(get("--select-exit-spread", "1.6"));
+    base.mm.selection.enter_depth = std::stod(get("--select-enter-depth", "500"));
+    base.mm.selection.exit_depth = std::stod(get("--select-exit-depth", "300"));
+    base.mm.selection.exit_markout_ticks = std::stod(get("--select-exit-markout", "-0.1"));
+    base.mm.selection.min_fills = std::stoi(get("--select-min-fills", "50"));
+    base.mm.selection.cooloff_ns = static_cast<std::int64_t>(std::stod(get("--select-cooloff-s", "900")) * 1e9);
+    const auto& sel = base.mm.selection;
+    if (sel.enter_spread_ticks > sel.exit_spread_ticks || sel.enter_depth < sel.exit_depth || sel.min_fills < 1 || sel.min_fills > 256) {
+        std::fprintf(stderr, "--select: entry limits must be at least as strict as exit limits, and min fills 1..256\n");
+        return 1;
+    }
+    if (get("--auction", "0") == "1") base.session.auction_send_ns = hhmm(get("--auction-send", "15:54"));
+    base.session.auction_participation = std::stod(get("--auction-participation", "0.10"));
+    base.session.auction_volume_fraction = std::stod(get("--auction-volume-fraction", "0.05"));
+    base.venue.close_participation = base.session.auction_participation;
+    base.venue.close_slippage_ticks = std::stod(get("--auction-slippage-ticks", "0"));
+    base.mm.fees.close_fee_e4 = std::llround(std::stod(get("--auction-fee", "0.0016")) * 10'000);
+    // Safety behaviour of the live engine, off here so that recorded results stay reproducible.
+    base.mm.strict_pull = get("--strict-pull", "0") == "1";
+    base.session.flatten_when_killed = get("--flatten-when-killed", "1") == "1";
     const auto sweep = parse_list(get("--sweep-latency", ""));
 
     if (a.count("--portfolio")) {
@@ -312,10 +412,19 @@ int main(int argc, char** argv) {
         pc.weight = std::stod(get("--lead-weight", "1"));
         pc.max_alpha_ticks = std::stod(get("--lead-max-ticks", "1.5"));
         pc.kappa = std::stod(get("--portfolio-kappa", "0"));
+        const std::string hedge_with = get("--hedge", "");
+        if (!hedge_with.empty()) {
+            pc.hedge.threshold_usd = std::stod(get("--hedge-threshold-usd", "50000"));
+            pc.hedge.target_usd = std::stod(get("--hedge-target-usd", "0"));
+            if (!(pc.hedge.threshold_usd > 0 && pc.hedge.target_usd >= 0 && pc.hedge.target_usd < pc.hedge.threshold_usd)) {
+                std::fprintf(stderr, "--hedge: need 0 <= target < threshold\n");
+                return 1;
+            }
+        }
         base.mm.external_alpha_pull_ticks = std::stod(get("--lead-pull-ticks", "0"));
         base.venue.order_latency_ns = static_cast<std::int64_t>(std::stod(get("--latency-us", "50")) * 1e3);
         return run_portfolio(a["--portfolio"], split(get("--symbols", "INTC,CSCO,AMD,QQQ,SPY,PFE,T,BAC,CMCSA,TQQQ,SQQQ,MU,GE,XLF,F,SIRI")),
-                             base, out, get("--leader", ""), pc);
+                             base, out, get("--leader", ""), pc, hedge_with, Qty{std::stoll(get("--hedge-max-shares", "10000"))});
     }
     if (a.count("--itch")) {
         const std::vector<double> lats = sweep.empty() ? std::vector<double>{static_cast<double>(base.venue.order_latency_ns) / 1e3} : sweep;
@@ -337,7 +446,7 @@ int main(int argc, char** argv) {
 
         std::vector<double> lats = sweep.empty() ? std::vector<double>{static_cast<double>(base.venue.order_latency_ns) / 1e3} : sweep;
         for (double lat : lats) {
-            BacktestConfig cfg = base;
+            BacktestConfig cfg = g_tapes.apply(base, d.symbol);
             cfg.venue.order_latency_ns = static_cast<std::int64_t>(lat * 1e3);
             const auto t1 = std::chrono::steady_clock::now();
             const BacktestResult r = run_backtest(day, cfg);

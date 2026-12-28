@@ -78,7 +78,8 @@ public final class Model {
             return switch (kind) {
                 case RISK_BREACH -> detail >= 200 ? "invariant breach (state machine), kill switch tripped"
                         : "order blocked by pre-trade risk: " + (detail < RISK_VERDICTS.length ? RISK_VERDICTS[detail] : "code " + detail);
-                case KILL_SWITCH -> detail == 1 ? "kill switch re-armed" : "kill switch tripped: quotes pulled";
+                case KILL_SWITCH -> detail == 1 ? "kill switch re-armed" : detail == 2 ? "engine lost the warm path: quotes pulled, re-arm to resume"
+                        : detail == 3 ? "engine recovered from its journal: killed until re-armed" : "kill switch tripped: quotes pulled";
                 case FEED_GAP -> "feed gap: quotes pulled until the book is recovered";
                 case FEED_RECOVERED -> "feed recovered";
                 case PARAMS_CHANGED -> detail == 1 ? "risk limits changed" : "quote policy changed";

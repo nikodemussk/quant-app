@@ -4,6 +4,7 @@
 //   on_event(const MarketEvent&)        the event, while the book still shows the state before it
 //   on_level_delta(Side, Price, Qty)    the size change at each level it touched
 //   on_message_end(Timestamp)           the message is complete
+// A sink may also have on_cross(const AuctionCross&) for auction prints; it stands alone, outside that sequence.
 // Sending deltas means the adapter keeps no book of its own: the market maker's book is the only one.
 // That ordering lets a simulated venue judge queue position against the pre-event book.
 #pragma once
@@ -86,6 +87,17 @@ public:
                 sink_.on_event(MarketEvent{ts, MarketEventType::ExecuteHidden, m[19] == 'B' ? Side::Buy : Side::Sell,
                                            Price{be32(m + 32)}, Qty{be32(m + 20)}, 0});
                 sink_.on_message_end(ts);
+                return true;
+            }
+            case 'Q': {  // cross trade: no book change; only sinks that model auctions ask for it
+                if (len < kLenCross) return false;
+                if constexpr (requires(Sink& s, const AuctionCross& c) { s.on_cross(c); }) {
+                    const std::uint64_t shares = be64(m + 11);
+                    const Price px{be32(m + 27)};
+                    // Zero shares: the cross did not happen. The cap keeps price x shares inside 64 bits.
+                    if (shares > 0 && shares <= 1'000'000'000ULL && px.v > 0)
+                        sink_.on_cross(AuctionCross{ts, static_cast<char>(m[39]), px, Qty{static_cast<std::int64_t>(shares)}});
+                }
                 return true;
             }
             case 'H': {  // trading action: halt or pause

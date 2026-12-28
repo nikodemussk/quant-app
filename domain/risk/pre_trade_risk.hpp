@@ -66,8 +66,9 @@ public:
     void set_limits(const RiskLimits& l) noexcept { limits_ = l; }
 
     // Checks run in the order of the design doc; the first failure wins.
+    // `position_limit` replaces the ordinary limit for a separately limited book (the index hedge).
     [[nodiscard]] RiskVerdict check(const NewOrder& o, double fair, Qty position, const Order& opposite_resting,
-                                    Timestamp now) noexcept {
+                                    Timestamp now, Qty position_limit = {}) noexcept {
         if (kill_.tripped()) [[unlikely]] return RiskVerdict::KillSwitch;
         if (o.price.v % tick_.v != 0) [[unlikely]] return RiskVerdict::BadTick;
         if (o.qty.v <= 0 || o.qty.v % limits_.lot.v != 0) [[unlikely]] return RiskVerdict::BadLot;
@@ -76,7 +77,7 @@ public:
         if (o.qty > limits_.max_order_qty) [[unlikely]] return RiskVerdict::OrderSize;
         if (o.price.v * o.qty.v > limits_.max_order_notional) [[unlikely]] return RiskVerdict::Notional;
         const std::int64_t worst = position.v + sign(o.side) * o.qty.v;
-        if (std::llabs(worst) > limits_.max_position.v) [[unlikely]] return RiskVerdict::Position;
+        if (std::llabs(worst) > (position_limit.v > 0 ? position_limit.v : limits_.max_position.v)) [[unlikely]] return RiskVerdict::Position;
         if (opposite_resting.working() &&
             ((o.side == Side::Buy && o.price >= opposite_resting.price) ||
              (o.side == Side::Sell && o.price <= opposite_resting.price))) [[unlikely]]

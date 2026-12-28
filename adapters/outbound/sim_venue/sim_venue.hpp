@@ -19,6 +19,9 @@
 //    orders get cancelled like any others). It is gone once the market trades through the level.
 //    With the default 0 our fills leave the recorded book untouched, which flatters a strategy that
 //    rejoins the same level again and again.
+//  - On-close orders (send_on_close) wait for the closing cross and trade at its official price. Assumptions: our
+//    order does not move that price beyond close_slippage_ticks, we get at most close_participation of the shares
+//    matched, and an order that arrives after the cutoff is rejected. No cross, no fill.
 //  - Orders that are marketable on arrival take liquidity at book prices and pay the taker fee.
 #pragma once
 
@@ -40,10 +43,13 @@ struct SimVenueConfig {
     std::int64_t order_latency_ns{50 * kNsPerUs};   // decision -> order live at the venue (incl. feed delay)
     std::int64_t report_latency_ns{25 * kNsPerUs};  // venue -> our execution-report handler
     Price tick{100};
+    std::int64_t close_cutoff_ns{(15 * 3600 + 55 * 60) * kNsPerSec};  // Nasdaq: market-on-close entry until 15:55
+    double close_participation{0.10};
+    double close_slippage_ticks{0.0};  // charged against us on every auction share
 };
 
 // Why a simulated fill happened: replay diagnostics only, never seen by the market maker.
-enum class FillReason : std::uint8_t { QueueReached, TradeThrough, HiddenThrough, CrossingSubmit, TookLiquidity };
+enum class FillReason : std::uint8_t { QueueReached, TradeThrough, HiddenThrough, CrossingSubmit, TookLiquidity, Auction };
 
 struct FillDiagnostic {
     OrderId id;
@@ -77,6 +83,12 @@ public:
         return true;
     }
 
+    // Market-on-close. The order cannot be cancelled: Nasdaq refuses cancels in the last ten minutes.
+    bool send_on_close(const NewOrder& o, Timestamp t) noexcept {
+        requests_.push_back(Request{t + cfg_.order_latency_ns, RequestKind::Close, o});
+        return true;
+    }
+
     // ---- venue-side driving, called by the replay driver --------------------------------
     // Process every request that has reached the venue by `now`, against the current book.
     void advance_to(Timestamp now) noexcept {
@@ -85,6 +97,20 @@ public:
             ++req_head_;
         }
         if (req_head_ == requests_.size()) { requests_.clear(); req_head_ = 0; }
+    }
+
+    // An auction print. Fills waiting on-close orders in the order they came, then cancels what is left of them.
+    void on_cross(const AuctionCross& c) noexcept {
+        if (c.type != 'C' || on_close_.empty()) return;
+        std::int64_t room = static_cast<std::int64_t>(static_cast<double>(c.shares.v) * std::clamp(cfg_.close_participation, 0.0, 1.0));
+        for (auto& r : on_close_) {
+            const Qty q{std::min(room, r.leaves.v)};
+            const auto slip = std::llround(cfg_.close_slippage_ticks * static_cast<double>(cfg_.tick.v));
+            fill(r, q, Price{c.price.v + sign(r.side) * slip}, c.ts, false, FillReason::Auction);
+            room -= q.v;
+            if (r.leaves.v > 0) report(c.ts, r.id, ExecType::Cancelled, r.side, r.price, r.leaves, Qty{0});
+        }
+        on_close_.clear();
     }
 
     // A market event, seen before the book reflects it.
@@ -179,11 +205,17 @@ public:
     void on_level_delta(Side s, Price p, Qty d) noexcept { book_.add(s, p, d); }
     [[nodiscard]] const OrderBook& book() const noexcept { return book_; }
     [[nodiscard]] std::size_t resting() const noexcept { return resting_.size(); }
+    // The simulator's own queue position of an order, -1 if it isn't resting. For tests and research only, to score
+    // the market maker's estimate: a live venue never tells, so nothing on the trading path may call it.
+    [[nodiscard]] double true_queue_ahead(OrderId id) const noexcept {
+        for (const auto& r : resting_) if (r.alive && r.id == id) return r.queue_ahead;
+        return -1.0;
+    }
     void enable_diagnostics(bool on) noexcept { diagnostics_on_ = on; }
     [[nodiscard]] const std::vector<FillDiagnostic>& diagnostics() const noexcept { return diagnostics_; }
 
 private:
-    enum class RequestKind : std::uint8_t { New, Cancel, Replace };
+    enum class RequestKind : std::uint8_t { New, Cancel, Replace, Close };
     struct Request {
         Timestamp arrive;
         RequestKind kind;
@@ -246,6 +278,12 @@ private:
                 r.join_seq = seq_;
                 r.phantom_ahead = phantom_qty(r.side, r.price, q.arrive);
                 resting_.push_back(r);
+                return;
+            }
+            case RequestKind::Close: {
+                const bool late = q.arrive.ns >= cfg_.close_cutoff_ns;
+                report(q.arrive, q.o.id, late ? ExecType::Rejected : ExecType::Ack, q.o.side, q.o.price, q.o.qty, late ? Qty{0} : q.o.qty);
+                if (!late) on_close_.push_back(Resting{q.o.id, q.o.side, q.o.price, q.o.qty, 0.0, true});
                 return;
             }
             case RequestKind::Cancel: {
@@ -324,6 +362,7 @@ private:
     std::vector<ExecutionReport> reports_;
     std::size_t rep_head_{0};
     std::vector<Resting> resting_;
+    std::vector<Resting> on_close_;
     std::unordered_map<std::uint64_t, std::uint64_t> seq_of_;  // FIFO: market order id -> arrival sequence
     std::uint64_t seq_{0};
     std::vector<Phantom> phantom_;
