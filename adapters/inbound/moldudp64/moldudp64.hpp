@@ -35,9 +35,14 @@ namespace qa::mold {
 
 inline constexpr std::size_t kHeader = 20;
 inline constexpr std::uint16_t kEndOfSession = 0xFFFF;
+// Messages held while a gap is being filled. Past either limit new messages are dropped (and counted): they
+// become an ordinary gap after the recovery, so a stalled recovery or a hostile sender cannot exhaust memory.
+inline constexpr std::size_t kMaxHeldMessages = std::size_t{1} << 20;
+inline constexpr std::size_t kMaxHeldBytes = std::size_t{64} << 20;
+inline constexpr std::uint64_t kMaxSequence = std::uint64_t{1} << 62;  // anything above is garbage, not a sequence number
 
 struct SessionStats {
-    std::uint64_t packets{0}, messages{0}, duplicates{0}, gaps{0}, recovered{0}, heartbeats{0}, malformed{0}, foreign_session{0};
+    std::uint64_t packets{0}, messages{0}, duplicates{0}, gaps{0}, recovered{0}, heartbeats{0}, malformed{0}, foreign_session{0}, held_dropped{0};
 };
 
 template <class Handler, class Rewinder>
@@ -48,6 +53,9 @@ public:
     void on_packet(const std::uint8_t* p, std::size_t n, Timestamp rx) {
         ++st_.packets;
         if (n < kHeader) { ++st_.malformed; return; }
+        const std::uint64_t seq = itch::be64(p + 10);
+        const std::uint16_t count = itch::be16(p + 18);
+        if (seq == 0 || seq > kMaxSequence) { ++st_.malformed; return; }
         if (!have_session_) {
             std::memcpy(session_.data(), p, 10);
             have_session_ = true;
@@ -55,8 +63,6 @@ public:
             ++st_.foreign_session;
             return;
         }
-        const std::uint64_t seq = itch::be64(p + 10);
-        const std::uint16_t count = itch::be16(p + 18);
         if (count == 0 || count == kEndOfSession) {  // heartbeat / end: seq is the next one to expect
             ++st_.heartbeats;
             if (seq > next_ && !recovering_) start_gap(seq, rx);
@@ -117,6 +123,7 @@ public:
 
     [[nodiscard]] bool healthy() const noexcept { return !recovering_; }
     [[nodiscard]] std::uint64_t next_expected() const noexcept { return next_; }
+    [[nodiscard]] const std::array<std::uint8_t, 10>& session_id() const noexcept { return session_; }
     [[nodiscard]] const SessionStats& stats() const noexcept { return st_; }
 
 private:
@@ -126,6 +133,7 @@ private:
         if (seq < next_) { ++st_.duplicates; return; }  // already delivered, e.g. from the other line
         if (recovering_ || seq > next_) {
             if (!recovering_) start_gap(seq, rx);
+            if (held_.size() >= kMaxHeldMessages || held_bytes_.size() + len > kMaxHeldBytes) { ++st_.held_dropped; return; }
             held_.push_back(Held{seq, held_bytes_.size(), len});
             held_bytes_.insert(held_bytes_.end(), m, m + len);
             return;
