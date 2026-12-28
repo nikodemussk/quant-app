@@ -29,6 +29,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX  // windows.h would turn std::min and std::max into macros
+#define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include <fcntl.h>
