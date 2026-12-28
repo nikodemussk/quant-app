@@ -29,7 +29,7 @@ New-Item -ItemType Directory -Force $run | Out-Null
 $d = $Day.Substring(0,4) + "-" + $Day.Substring(4,2) + "-" + $Day.Substring(6,2)
 # Relative paths only: Windows PowerShell 5.1 does not quote arguments, and "D:\Quant App" has a space.
 $engine = Start-Process -PassThru -NoNewWindow -FilePath "bin\windows\mm_engine.exe" -ArgumentList @(
-  "--root", "data\itch\subsets\$Day", "--symbols", $Symbols, "--run-dir", "run", "--speed", $Speed, "--start-at", $StartAt)
+  "--root", "data\itch\subsets\$Day", "--symbols", $Symbols, "--run-dir", "run", "--new-session", "1", "--speed", $Speed, "--start-at", $StartAt)
 Start-Sleep -Milliseconds 800
 $warm = Start-Process -PassThru -NoNewWindow -FilePath "java" -ArgumentList @(
   "-jar", "bin\warm\quant-warm.jar", "--run-dir", "run", "--port", $Port, "--console", "warm\console-dist",

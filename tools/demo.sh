@@ -58,7 +58,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'echo; echo "stopping"; exit 0' INT TERM
-build-demo/mm_engine --root "$DATA" --symbols "$SYMS" --run-dir "$RUN" --speed "$SPEED" --start-at "$START" >"$RUN/engine.log" 2>&1 &
+build-demo/mm_engine --root "$DATA" --symbols "$SYMS" --run-dir "$RUN" --new-session 1 --speed "$SPEED" --start-at "$START" >"$RUN/engine.log" 2>&1 &
 E=$!
 java -jar warm/out/quant-warm.jar --run-dir "$RUN" --port "$PORT" --console warm/console-dist --session-date "$DATE" \
   --instruments "$DATA/instruments.csv" --replay-events "$RUN/replay_events.csv" --ingest replay-only \

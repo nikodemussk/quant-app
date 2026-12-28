@@ -22,7 +22,7 @@ Remove-Item "$run\*.ring" -ErrorAction SilentlyContinue
 $engine = $null; $warm = $null
 try {
   $engine = Start-Process -PassThru -NoNewWindow -FilePath "build-demo\Release\mm_engine.exe" -ArgumentList @(
-    "--root", $data, "--symbols", $syms, "--run-dir", $run, "--speed", $Speed, "--start-at", "09:29")
+    "--root", $data, "--symbols", $syms, "--run-dir", $run, "--new-session", "1", "--speed", $Speed, "--start-at", "09:29")
   Start-Sleep -Milliseconds 800
   $warm = Start-Process -PassThru -NoNewWindow -FilePath "java" -ArgumentList @(
     "-jar", "$out\quant-warm.jar", "--run-dir", $run, "--port", $Port, "--console", "warm\console-dist", "--session-date", "2020-01-02",
