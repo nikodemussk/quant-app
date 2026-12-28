@@ -25,3 +25,30 @@ reserve for the next version.
 - Also reported, without a verdict: days below zero, the mean against the prediction, and the result without any rebate.
 - Fees are the frozen ones (2026 regulatory rates and default rebates), not those of each date.
 - The fills are still simulated: queue position and market impact are modelled. A good result would not prove live profit.
+
+## Control: passed
+
+All 12 recorded journals (4 symbols, 3 days) replay to the same hash. The 45-name desk makes $2,281.96, $4,266.27 and $4,769.95:
+$11,318.18 in total, against $11,331 published (0.1% less).
+
+## Primary test: not settled
+
+| Day | Net | Net without any rebate | Names losing, of 45 |
+|---|---:|---:|---:|
+| 27 Mar 2019 | $4,548.87 | $1,158 | 9 |
+| 30 Aug 2019 | $2,662.66 | $148 | 10 |
+| 18 Oct 2019 | $2,377.44 | -$581 | 7 |
+| 30 Oct 2019 | $848.77 | -$3,337 | 10 |
+| 30 Jan 2020 | $584.17 | -$3,907 | 15 |
+| 13 Jul 2021 | -$596.71 | -$6,356 | 12 |
+| 13 Aug 2021 | -$2,183.37 | -$7,885 | 15 |
+| **Mean** | **$1,177.40** | **-$2,966** | |
+| **95% t interval** | **-$888 to $3,242** | -$6,104 to $173 | |
+
+- **Verdict by the rule above: not settled.** The interval includes zero. Two of the seven days lose money.
+- **The prediction was too high.** $3,777 a day lies above the whole interval; the mean is 31% of it.
+- **The rebate carries the result.** Without it five of seven days lose. The strategy still quotes as if it were paid.
+- **Seen afterwards, so not evidence:** each day is worse than the one before it, in date order. This suggests an edge that faded after
+  2019, but the plan did not ask that question. The t interval also assumes the days are independent draws from one market, which
+  such a trend would contradict.
+- No kill switch fired.
