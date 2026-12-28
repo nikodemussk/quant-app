@@ -1,9 +1,21 @@
-# Quant App: equities market maker (phases 1–3)
+# Quant App: equities market maker
 
-C++23 market-making engine built to the design doc: domain-driven, hexagonal, with a single-threaded
-hot path. This build covers the domain core, the ITCH 5.0 and LOBSTER feed adapters, OUCH 4.2
-encoding, a simulated venue with a queue-position fill model, the backtester and the latency benchmark.
-The Java warm path, Aeron, the React console and live venue sessions come in later phases.
+C++23 market-making engine: domain-driven, hexagonal, with a single-threaded hot path. Around it: a Java warm
+path (risk, accounts, audit, alerts, reports), a React console, a backtester with research tools, paper trading,
+and exchange sessions that are tested against mocks only.
+
+**There is no live trading here, and no evidence yet that the strategy makes money.** See `docs/STATISTICS.md`.
+
+## Try it on a fresh clone
+
+```bash
+tools/demo.sh
+```
+
+Builds the engine and warm path, generates a synthetic day for eight invented symbols, opens the desk at
+http://localhost:8080 and prints throwaway sign-ins (Ctrl+C stops it). Needs CMake 3.25+, a C++23 compiler, JDK 21+
+and Python 3; downloads nothing. `--smoke` checks that every symbol quotes and trades, then exits. The market is
+invented, so its PnL means nothing (`docs/SYNTHETIC_MARKET.md`). `run_demo.ps1` is the Windows version, not yet tested.
 
 ## Layout
 
@@ -15,7 +27,7 @@ adapters/      inbound: itch/ (ITCH 5.0 book builder, event source, .gz reader),
 platform/      TSC clock, SPSC ring, CPU pinning (Windows and Linux)
 apps/          backtest, bench, synth_gen, itch_extract, research/signal_research, pcap_tools/ (composition roots)
 models/        fitted drift-signal models (leave-one-day-out and all-days)
-tests/         GoogleTest suite (26 tests), fuzz/itch_fuzz, golden/golden_replay + recorded journal hashes
+tests/         unit, recovery and connectivity tests, fault injection, browser test, fuzz/, golden/golden_replay + recorded journal hashes
 tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (hexagon rule),
                fill_attribution.py, fill_state_markouts.py (markout by book state), compare_variants.py,
                cv_signal.py (leave-one-day-out grid), nested_symbol_select.py (per-name selection)
@@ -69,11 +81,21 @@ The script starts three things:
 2. `bin\warm\quant-warm.jar` runs the warm path; it needs JDK 21+ on the PATH.
 3. The console opens at http://localhost:8080.
 
-Type an operator name in the console's top right. From the console you can:
+The console asks you to sign in. Create at least two people, because raising a limit needs a second one; it asks for
+the password (12 characters or more) and stores only a salted hash in `data/auth/users.json`:
 
-- **Kill switch and re-arm:** anyone can trip the kill switch. Re-arming needs a named person and a reason.
+```bash
+java -cp bin/warm/quant-warm.jar com.quantapp.warm.auth.UserAdmin add NAME --role trader
+```
+
+Roles are `viewer`, `trader` and `approver`. Give each person one account: two accounts defeat the second-person rule.
+From the console you can:
+
+- **Kill switch and re-arm:** anyone signed in can trip the kill switch. Re-arming needs a trader or approver and a reason.
 - **Per symbol:** turn quoting on or off, or flatten the position.
 - **Parameters:** edit the strategy and risk parameters per symbol. Raising a limit creates a proposal that a second person has to approve (four eyes).
+- **Backtests, Session replay, Report, Alerts:** compare runs under `results/`, step through a recorded session, read the
+  day's summary (kept in `data/sessions/`), and see alert status.
 - **Audit log:** append-only and hash-chained. The console shows whether the chain still verifies.
 
 The warm path also does three things on its own:
@@ -82,7 +104,18 @@ The warm path also does three things on its own:
 - watches firm-wide gross and net exposure, drawdown and reject rate, and trips the kill switch itself if a limit is crossed;
 - writes quotes, fills and events to QuestDB (`-TickStore questdb`) or to `data\tickstore\*.ilp`.
 
-The engine and the warm path talk through two memory-mapped rings in `run\`. If you restart one of them, restart both.
+The engine and the warm path talk through two memory-mapped rings in `run\`, and either can be restarted alone.
+
+- **Watchdog.** The engine needs the warm path. If it dies, every quote is pulled within `--warm-timeout-ms` (default
+  2000) and a person must re-arm. `--no-warm 1` runs the engine alone.
+- **Crash recovery.** Start a crashed engine again with the same options: it rebuilds its books from
+  `run/engine.journal` and starts killed. `--new-session 1` ignores an unfinished journal (the desk scripts pass it).
+- **A killed engine sends nothing by itself,** not even the 15:59:30 flatten, so a position can stay open overnight unless
+  someone flattens it or re-arms. `--flatten-when-killed 1` restores the old behaviour. See `docs/RECOVERY.md`.
+- **Alerts** (webhook or ntfy) are off until you copy `warm/config/alerts.example.properties` to `data/alerts.properties`
+  and pass `--alerts data/alerts.properties` to the warm path.
+
+HTTP API: `docs/API.md`.
 
 Building the warm path from source: `warm\build.sh` (JDK only, no Gradle) and `cd warm\console && npm ci && npm run build`. `docs/adr/0001-...md` explains why there are no Maven dependencies yet.
 
@@ -123,7 +156,7 @@ An optional fair-value bias from headline sentiment exists (`--news-bias-ticks`)
 
 `tools/ci.sh` runs the whole gate (the same steps as `.github/workflows/ci.yml`):
 
-1. Release build and the 26 unit tests.
+1. Release build, unit, crash-recovery and connectivity tests, randomised order-session faults, and the statistics tools.
 2. Hexagon rule: `domain/` and `application/` include no OS, socket or venue header.
 3. GCC ASan + UBSan build: unit tests again, then `itch_fuzz`. The fuzzer feeds structured, mutated-real and random ITCH messages through the decoder, the book, the market maker and the simulated venue. After every message it checks that events and level deltas agree, and that each level equals the sum of the live orders.
 4. `golden_replay`: 12 recorded sessions, each checked three ways:
@@ -136,11 +169,13 @@ An optional fair-value bias from headline sentiment exists (`--news-bias-ticks`)
 6. Benchmark: clock read, SPSC ring (same core and cross-core hop) and the market-data path. Results are appended to `results/bench_history.csv`. With `QA_BENCH_GATE=1`, a run fails if a metric in `tests/bench_baseline.txt` is more than 10% worse.
 
 7. Warm path:
-   - `WarmSelfTest` (66 checks: feed parsers on recorded samples, event rules, four eyes, audit tamper detection, reconciliation, aggregate risk, tick store, ring wrap);
+   - `WarmSelfTest` (feed parsers on recorded samples, event rules, four eyes, audit tamper detection, reconciliation, aggregate risk, tick store, ring wrap);
    - the cross-language codec check between `ipc_selftest` and Java;
-   - `tools/phase4_gate.py`, which drives the running stack as two operators. It checks the roadmap gate, that the kill switch cancels every resting order, and then re-arming, approvals, engine-side validation, the risk layer's own kill, the audit chain and reconciliation (39 checks, including an event pause and the FOMC window on the replayed day).
+   - `tools/phase4_gate.py`, which drives the running stack as two operators. It checks the roadmap gate, that the kill switch cancels every resting order, and then re-arming, approvals, engine-side validation, the risk layer's own kill, the audit chain and reconciliation (including an event pause and the FOMC window on the replayed day).
 
-Steps that need `data/itch/subsets` skip themselves when it is absent, so hosted CI runs the rest.
+   - `tests/fault_injection.py`, which kills the real processes at random moments, and `tests/console_e2e.cjs`, a browser test (skipped without Playwright).
+
+Steps that need `data/itch/subsets` skip themselves when it is absent (the phase 4 gate then uses synthetic days), so hosted CI runs the rest.
 
 ```bash
 bin/linux/itch_to_pcap data/itch/subsets/20190730/CSCO_ITCH50.bin csco.pcap --drop 0.001 --dup 0.3
@@ -184,12 +219,43 @@ Sanitizers: add `-DQA_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug`.
 | `--signal-model` | off | drift model file from `signal_research`; fair value becomes mid + prediction |
 | `--edge-gate`, `--min-edge-ticks` | 0, 0 | R4: quote a side only if edge vs reservation price + rebate ≥ N ticks |
 | `--min-level-qty`, `--thin-step-back`, `--thin-exempt-reducing` | 0, 1, 1 | R5: thin-touch rule (off) |
+| `--queue-hold`, `--queue-hold-margin`, `--queue-max-behind`, `--queue-adverse-ticks` | 0, 0, 3, 0.5 | keep an order when its queue place looks worth more than re-pricing; lost money in synthetic tests |
+| `--queue-max-loss` | off | pull a side whose expected loss exceeds N ticks |
+| `--fee-mode`, `--rebate-weight` | off, 1 | `sale` or `opening`: quotes cover sale fees and give back the rebate |
+| `--tape-rebates`, `--tapes` | off | maker rebate for tapes A,B,C and the symbol list (`tools/tapes.csv`) |
+| `--select`, `--hedge SYM`, `--auction` | off | live symbol selection, index hedge, closing-auction unwind; none improved net PnL on held-out synthetic days |
+
+The last five rows are experiments: see `docs/QUOTING_EXPERIMENTS.md` and `docs/PORTFOLIO_EXPERIMENTS.md`.
 
 Recommended run (round 7): the 45 names in `tools/desk_symbols.txt` with the defaults, plus `--impact-half-life-s 60`
 for a conservative figure. See docs/BACKTEST_RESULTS.md and the break-even calculator in `tools/calculator/index.html`.
 
 Signal research: `signal_research --root data/itch/subsets --days 20190730,20190130,20191230 --out models`
 (expects one folder per day holding `<SYM>_ITCH50.bin` subsets; prints leave-one-day-out R² and writes models).
+
+## Statistics
+
+```bash
+python3 tools/uncertainty.py results/DAY1 results/DAY2
+```
+```bash
+python3 tools/stress_grid.py --data data/itch/subsets/DAY --verify 1
+```
+```bash
+python3 tools/pnl_attribution.py results/DAY
+```
+```bash
+python3 tools/fresh_day.py data/itch/subsets/YYYYMMDD
+```
+
+Error bars, break-even grid, PnL breakdown, and one frozen-configuration run per unseen day. See `docs/STATISTICS.md`.
+
+## Paper trading and exchange sessions (Linux/WSL)
+
+`paper_trader` runs the market maker on a MoldUDP64 feed against the simulated venue and pulls its quotes on gaps or
+silence. An OUCH 4.2/SoupBinTCP client reconciles with the exchange after every disconnect. Order entry is loopback
+only and no flag enables real trading; the message layouts still need checking against the exchange's own documents.
+See `docs/CONNECTIVITY.md`.
 
 ## Fill model and its limits
 

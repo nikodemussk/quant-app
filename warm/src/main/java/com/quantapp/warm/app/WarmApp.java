@@ -613,9 +613,11 @@ public final class WarmApp implements AutoCloseable {
         Auth auth = new Auth(users, audit, (long) (Double.parseDouble(a.getOrDefault("--session-idle-min", "240")) * 60_000),
                 (long) (Double.parseDouble(a.getOrDefault("--session-max-hours", "12")) * 3_600_000), System::currentTimeMillis);
         if (auth.noUsers())
+        {
+            String add = "  java -cp \"" + System.getProperty("java.class.path") + "\" com.quantapp.warm.auth.UserAdmin add ", in = " --users \"" + users.file() + "\"";
             System.out.println("warm path: NO USERS in " + users.file() + ", so nobody can sign in. Create at least two (a limit increase needs a second person):\n"
-                    + "  java -cp quant-warm.jar com.quantapp.warm.auth.UserAdmin add NAME --role trader --users " + users.file() + "\n"
-                    + "  java -cp quant-warm.jar com.quantapp.warm.auth.UserAdmin add OTHER --role approver --users " + users.file());
+                    + add + "NAME --role trader" + in + "\n" + add + "OTHER --role approver" + in);
+        }
         WebServer web = new WebServer(app, new WebServer.Config(port, console, auth, new BacktestStore(results), new SessionStore(sessionsDir),
                 a.containsKey("--allow-origin") ? Set.of(a.get("--allow-origin").split(",")) : Set.of(), "1".equals(a.get("--secure-cookie"))));
         web.start();

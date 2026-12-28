@@ -18,20 +18,29 @@ cmake --build build -j "$JOBS"
 
 step "2/9 unit tests"
 ./build/domain_tests --gtest_brief=1
+./build/engine_recovery_tests --gtest_brief=1
+./build/connectivity_tests --gtest_brief=1
+./build/ouch_trials --trials "${OUCH_TRIALS:-300}"
+QA_BUILD=build python3 tests/tools_tests.py
 
 step "3/9 hexagon rule (domain/ and application/ include no OS, socket or venue header)"
 python3 tools/check_domain_purity.py
 
 step "4/9 sanitizers (GCC ASan + UBSan): unit tests and fuzzing"
 CXX=${SAN_CXX:-g++} cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQA_SANITIZE=ON >/dev/null
-cmake --build build-asan -j "$JOBS" --target domain_tests itch_fuzz
+cmake --build build-asan -j "$JOBS" --target domain_tests engine_recovery_tests connectivity_tests itch_fuzz connectivity_fuzz
 ./build-asan/domain_tests --gtest_brief=1
+./build-asan/engine_recovery_tests --gtest_brief=1
+./build-asan/connectivity_tests --gtest_brief=1
+./build-asan/connectivity_fuzz --iterations "${NET_FUZZ_ITERATIONS:-20000}"
 CORPUS=()
 [ -f "$DATA/QQQ_ITCH50.bin" ] && CORPUS=(--corpus "$DATA/QQQ_ITCH50.bin")
 ./build-asan/itch_fuzz --iterations "${FUZZ_ITERATIONS:-300}" --seed "${FUZZ_SEED:-$RANDOM}" "${CORPUS[@]}"
 
 step "5/9 golden replay (determinism, recorded journals, book = sum of live orders at every message)"
 ./build/golden_replay
+
+bash tests/connectivity/udp_equivalence.sh build
 
 step "6/9 pcap round trip (MoldUDP64 with 0.1% loss and 30% duplicates must rebuild the same book)"
 if [ -f "$DATA/20190730/CSCO_ITCH50.bin" ]; then
@@ -79,6 +88,12 @@ if command -v java >/dev/null && [ "$(java -version 2>&1 | awk -F'[".]' '/versio
   rm -rf "$tmp"
   if command -v npm >/dev/null; then (cd warm/console && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null) && echo "console built"; fi
   python3 tools/phase4_gate.py
+  tmp=$(mktemp -d)
+  ./build/synth_market --root "$tmp" --seed 9 >/dev/null
+  python3 tests/fault_injection.py crash --day "$tmp" --symbols ZSBNK,ZSTEL,ZSCAR --trials "${FAULT_TRIALS:-6}"
+  python3 tests/fault_injection.py warm --day "$tmp" --symbols ZSBNK,ZSTEL,ZSCAR --trials "${FAULT_TRIALS:-6}"
+  rm -rf "$tmp"
+  if command -v node >/dev/null; then node tests/console_e2e.cjs --bin build; fi   # skips itself without Playwright
 else
   echo "skipped: needs JDK 21+"
 fi
