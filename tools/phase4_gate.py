@@ -260,7 +260,7 @@ finally:
 
 # 8. the information layer acts on a scheduled event, on the replayed day's clock
 print("  -- third run: FOMC statement at 14:00 on the replayed day")
-run3, eng3, warm3 = start(tmp, "fomc", 120, "13:56", args.port + 2, ["--ingest", "replay-only"])
+run3, eng3, warm3 = start(tmp, "fomc", 90, "13:45", args.port + 2, ["--ingest", "replay-only"])
 try:
     p3 = args.port + 2
     st = wait(lambda s: sum(x.get("working", 0) for x in s["symbols"]) >= 4, 60, port=p3)
