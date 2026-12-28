@@ -17,5 +17,6 @@ gzip -t "$RAW/$FILE"        # its own CRC and length: catches a cut or damaged d
 rc=2; while [ $rc = 2 ]; do rc=0; "$EXTRACT" "$RAW/$FILE" "$OUT" "$SYMS" --budget-s 600 >"$OUT/.extract.log" 2>&1 || rc=$?; done
 [ $rc = 0 ] || { tail -3 "$OUT/.extract.log" >&2; exit 1; }
 rm -f "${RAW:?}/${FILE:?}"
+find "$OUT" -name "*_ITCH50.bin" -size 0 -delete   # a symbol that was not listed that day is missing, not empty
 touch "$OUT/.complete"
 echo "$DAY ready: $(find "$OUT" -name '*_ITCH50.bin' -size +0 | wc -l) symbols"
