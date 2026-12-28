@@ -16,6 +16,7 @@
 #include "domain/pricing/signal.hpp"
 #include "domain/quoting/queue_value.hpp"
 #include "domain/quoting/quoter.hpp"
+#include "domain/quoting/selection.hpp"
 #include "domain/quoting/toxicity.hpp"
 #include "domain/risk/pre_trade_risk.hpp"
 
@@ -24,6 +25,7 @@ namespace qa {
 struct FeeSchedule {
     std::int64_t maker_fee_e4{-20};  // per share, Price units; negative = rebate ($0.0020)
     std::int64_t taker_fee_e4{30};   // per share ($0.0030)
+    std::int64_t close_fee_e4{16};   // per share filled in the closing cross ($0.0016): an assumption, check the venue's schedule
     // Regulatory fees on every sale, passed through by the exchange (rates as of 2026; both change yearly):
     double sec_fee_rate{20.60e-6};       // SEC Section 31: $20.60 per $1m sold
     double taf_per_share_e4{1.95};       // FINRA Trading Activity Fee: $0.000195 per share sold
@@ -49,6 +51,13 @@ struct MarketMakerConfig {
     SignalModel signal;
     double external_alpha_requote_ticks{0.2};  // re-decide when the cross-asset lead has moved this much
     double external_alpha_pull_ticks{0.0};     // > 0: use the lead only to pull the threatened side at this size
+    // Whenever quoting is not allowed (switched off, feed gap, event pause, kill switch), also cancel orders whose
+    // last message is still in flight: the cancel follows them to the venue. Off, such an order goes live and rests
+    // until something else happens to it (the kill switch retries on the next book change). The backtest keeps it off, because the recorded golden
+    // journals were made that way; every engine that trades must switch it on.
+    bool strict_pull{false};
+    SelectionPolicy selection;                 // live symbol selection
+    Qty hedge_max_position{};                  // shares this instrument may hold as the index hedge (0 = never a hedge)
 };
 
 template <OrderGateway Gw, Clock Clk, EventJournal J>
@@ -57,7 +66,7 @@ public:
     MarketMaker(const MarketMakerConfig& cfg, Gw& gateway, const Clk& clock, J& journal)
         : cfg_(cfg), gw_(gateway), clock_(clock), journal_(journal), book_(cfg.tick),
           vol_(cfg.vol_half_life_s, cfg.initial_var_per_sec), quoter_(cfg.quote), risk_(cfg.risk, cfg.tick),
-          toxicity_([&] { ToxicityPolicy t = cfg.toxicity; t.rebate_per_share = static_cast<double>(-cfg.fees.maker_fee_e4); return t; }()) {
+          toxicity_([&] { ToxicityPolicy t = cfg.toxicity; t.rebate_per_share = static_cast<double>(-cfg.fees.maker_fee_e4); return t; }()), selector_(cfg.selection) {
         quoter_.set_tick(cfg.tick);
         quoter_.set_fees(quote_fees());
         bid_.side = Side::Buy;
@@ -110,15 +119,20 @@ public:
             pull_quotes(ts);  // an order still in flight when the switch tripped could not be cancelled then
             return;
         }
-        if (!enabled_ || !feed_ok_) return;
+        if (!enabled_ || !feed_ok_) {
+            if (cfg_.strict_pull) pull_quotes(ts);
+            return;
+        }
         if (!fair_.valid || caution_ >= 2) { pull_quotes(ts); return; }
         const bool toxic = toxicity_.update(ts, mid(others));
+        const bool unwinding = !selector_.on();
+        const std::int64_t held = quote_position();
         // Portfolio skew: lean against the book's net exposure, not only this name's inventory.
         const std::int64_t lim = cfg_.quote.max_position.v / 2;
-        const Qty skew_pos{position_.shares().v + std::clamp(inventory_offset_, -lim, lim)};
+        const Qty skew_pos{held + closing_ + std::clamp(inventory_offset_, -lim, lim)};
         QuoteIntent want = quoter_.decide(fair_, others, skew_pos, coeffs_);
-        if (inventory_offset_ != 0) {  // sizes still follow the real position
-            const std::int64_t pos = position_.shares().v, q = cfg_.quote.quote_qty.v, lot = cfg_.risk.lot.v;
+        if (inventory_offset_ != 0 || closing_ != 0) {  // sizes still follow the real position
+            const std::int64_t pos = held, q = cfg_.quote.quote_qty.v, lot = cfg_.risk.lot.v;
             if (want.bid.active()) want.bid.qty = Qty{std::max<std::int64_t>(0, std::min(q, cfg_.quote.max_position.v - pos)) / lot * lot};
             if (want.ask.active()) want.ask.qty = Qty{std::max<std::int64_t>(0, std::min(q, cfg_.quote.max_position.v + pos)) / lot * lot};
         }
@@ -138,17 +152,30 @@ public:
         if (toxic) [[unlikely]] {
             // Paused: stop adding risk, but keep working the side that reduces inventory so the
             // position isn't stranded for the whole cool-off.
-            const std::int64_t pos = position_.shares().v;
+            const std::int64_t pos = held;
             if (pos >= 0) want.bid = QuoteSide{};
             if (pos <= 0) want.ask = QuoteSide{};
         }
+        if (unwinding) [[unlikely]] {
+            // Not selected right now: only work the inventory down, and never through zero.
+            const std::int64_t pos = held + closing_, lot = cfg_.risk.lot.v;
+            auto cap = [&](QuoteSide& s, std::int64_t left) {
+                const std::int64_t q = std::min(s.qty.v, left / lot * lot);
+                s = q > 0 ? QuoteSide{s.price, Qty{q}} : QuoteSide{};
+            };
+            if (want.bid.active()) cap(want.bid, std::max<std::int64_t>(0, -pos));
+            if (want.ask.active()) cap(want.ask, std::max<std::int64_t>(0, pos));
+        }
+        // The index hedge is about to take from the other side: our own quote there steps aside first.
+        if (hedge_wants_ > 0) want.ask = QuoteSide{};
+        if (hedge_wants_ < 0) want.bid = QuoteSide{};
         // Queue value only refines the ordinary quote: a caution, a toxicity pause or a lead-based pull stands as is.
-        if (cfg_.quote.queue.acts() && cfg_.quote.ladder_levels == 0 && caution_ == 0 && !toxic && pull_at <= 0.0) {
+        if (cfg_.quote.queue.acts() && cfg_.quote.ladder_levels == 0 && caution_ == 0 && !toxic && !unwinding && hedge_wants_ == 0 && pull_at <= 0.0) {
             const double reservation = quoter_.reservation(fair_, skew_pos, coeffs_);
             weigh_queue(bid_, bid_queue_, others, reservation, skew_pos, want.bid);
             weigh_queue(ask_, ask_queue_, others, reservation, skew_pos, want.ask);
         }
-        if (cfg_.quote.ladder_levels > 0) {
+        if (cfg_.quote.ladder_levels > 0 && !unwinding && hedge_wants_ == 0) {
             const Price gap{cfg_.quote.ladder_gap_ticks * cfg_.tick.v};
             // The ladder sits behind the primary quote, or behind the touch while the primary is pulled (R2, R5,
             // toxicity): it is protected by the level in front of it, and pulling it would throw away its priority.
@@ -156,9 +183,9 @@ public:
             QuoteSide lb{}, la{};
             const Qty lq = cfg_.quote.quote_qty;
             if (want.bid.active()) lb = QuoteSide{want.bid.price - gap, want.bid.qty};
-            else if (!others.bid.is_none() && position_.shares().v < cfg_.quote.max_position.v) lb = QuoteSide{others.bid - gap, lq};
+            else if (!others.bid.is_none() && held < cfg_.quote.max_position.v) lb = QuoteSide{others.bid - gap, lq};
             if (want.ask.active()) la = QuoteSide{want.ask.price + gap, want.ask.qty};
-            else if (!others.ask.is_none() && -position_.shares().v < cfg_.quote.max_position.v) la = QuoteSide{others.ask + gap, lq};
+            else if (!others.ask.is_none() && -held < cfg_.quote.max_position.v) la = QuoteSide{others.ask + gap, lq};
             promote(bid_, bid2_, want.bid, lb);
             promote(ask_, ask2_, want.ask, la);
             work_side(bid_, ask_, want.bid, ts);
@@ -196,9 +223,13 @@ public:
             }
             case ExecType::Fill: {
                 const bool taker = r.removed_liquidity;
+                const bool auction = o == &close_;
                 position_.on_fill(o->side, r.price, r.qty,
-                                  (taker ? cfg_.fees.taker_fee_e4 : cfg_.fees.maker_fee_e4) + cfg_.fees.regulatory_e4(o->side, r.price));
-                if (!taker) toxicity_.on_fill(r.ts, o->side, r.price, r.qty);
+                                  (auction ? cfg_.fees.close_fee_e4 : taker ? cfg_.fees.taker_fee_e4 : cfg_.fees.maker_fee_e4) + cfg_.fees.regulatory_e4(o->side, r.price));
+                if (o == &hedge_) hedge_shares_ += sign(o->side) * r.qty.v;
+                if (auction) closing_ -= sign(o->side) * r.qty.v;
+                if (!taker && !auction) selector_.on_fill(r.ts, o->side, r.price, r.qty, static_cast<double>(-cfg_.fees.maker_fee_e4 - cfg_.fees.regulatory_e4(o->side, r.price)));
+                if (!taker && !auction) toxicity_.on_fill(r.ts, o->side, r.price, r.qty);
                 if (!taker && cfg_.quote.queue.tracks()) { bid_queue_.on_own_fill(r.id); ask_queue_.on_own_fill(r.id); }
                 o->filled = o->filled + r.qty;
                 o->leaves = r.leaves;
@@ -214,10 +245,19 @@ public:
             case ExecType::Cancelled: apply(*o, OrderState::Cancelled, r); break;
             case ExecType::Rejected: apply(*o, OrderState::Rejected, r); break;
         }
+        if (o == &close_ && is_terminal(o->state)) closing_ = 0;
+        // A chased order must be seen as leaving, even if quoting was allowed again meanwhile.
+        if (cfg_.strict_pull && is_quote(o) && (o->cancel_chased || !may_quote())) send_cancel(*o, r.ts);
     }
 
     // ---- driving port: timers (the warm path's recalibration, simulated in-process) -
-    void on_timer(Timestamp) noexcept {
+    void on_timer(Timestamp ts) noexcept {
+        if (cfg_.selection.enabled) {
+            const BookTop t = cfg_.book_includes_own_orders ? without_own(book_.top()) : book_.top();
+            const double tick = static_cast<double>(cfg_.tick.v);
+            if (t.two_sided() && !t.crossed())
+                (void)selector_.observe(ts, static_cast<double>((t.ask - t.bid).v) / tick, 0.5 * static_cast<double>(t.bid_qty.v + t.ask_qty.v), mid(t), tick);
+        }
         coeffs_ = compute_coefficients(cfg_.quote, vol_.variance_per_second(), cfg_.tick);
         dirty_ = true;
     }
@@ -313,10 +353,70 @@ public:
         dirty_ = true;
     }
 
+    // Trade `shares` (+ buy) of this instrument as the index hedge: an immediate-or-cancel order at the other side's
+    // touch, through the same pre-trade checks and kill switch as any quote, with its own position limit. The hedge
+    // is kept apart from the quoting inventory, or the quoter would work to undo it. Call again until it is done:
+    // one order at a time, and a quote of ours standing in the way is cancelled first. Returns true when sent.
+    bool hedge(std::int64_t shares, Timestamp ts) noexcept {
+        const std::int64_t lot = cfg_.risk.lot.v;
+        shares = std::clamp(shares, -cfg_.hedge_max_position.v - hedge_shares_, cfg_.hedge_max_position.v - hedge_shares_);
+        shares = std::clamp(shares, -cfg_.risk.max_order_qty.v, cfg_.risk.max_order_qty.v) / lot * lot;
+        if (!may_quote() || cfg_.hedge_max_position.v <= 0) shares = 0;
+        const int wants = shares > 0 ? 1 : shares < 0 ? -1 : 0;
+        if (wants != hedge_wants_) dirty_ = true;
+        hedge_wants_ = wants;
+        if (shares == 0 || !hedge_.free() || !fair_.valid) return false;
+        const Side side = shares > 0 ? Side::Buy : Side::Sell;
+        Order& own = side == Side::Buy ? ask_ : bid_;
+        Order& own2 = side == Side::Buy ? ask2_ : bid2_;
+        if (!own.free() || !own2.free()) { send_cancel(own, ts); send_cancel(own2, ts); return false; }
+        const BookTop top = book_.top();
+        if (!top.two_sided() || top.crossed()) return false;
+        const NewOrder o{next_id(), cfg_.instrument, side, side == Side::Buy ? top.ask : top.bid, Qty{std::llabs(shares)}, true};
+        const RiskVerdict v = risk_.check(o, fair_.price, Qty{hedge_shares_}, own, ts, cfg_.hedge_max_position);
+        if (v != RiskVerdict::Ok) { on_risk_reject(v, side, ts); return false; }
+        hedge_ = Order{o.id, side, o.price, o.qty, o.qty, {}, OrderState::Idle};
+        (void)hedge_.transition(OrderState::PendingNew);
+        journal_.record({ts, JournalKind::OrderSent, side, 1, o.id, o.price, o.qty});
+        ++orders_sent_;
+        return gw_.send(o, ts);
+    }
+    [[nodiscard]] std::int64_t hedge_shares() const noexcept { return hedge_shares_; }
+
+    // Commit up to `max_shares` of the position to the closing auction. Quoting carries on around what will be left.
+    // Needs a gateway that can send on-close orders; without one, or on any refusal, nothing is committed and the
+    // scheduled flatten deals with the whole position. Once accepted the order stands, whatever happens next: the
+    // exchange does not cancel on-close orders this late, so not even the kill switch can take it back.
+    bool send_on_close(std::int64_t max_shares, Timestamp ts) noexcept {
+        if constexpr (requires(Gw& g, const NewOrder& n, Timestamp t) { { g.send_on_close(n, t) } -> std::same_as<bool>; }) {
+            const std::int64_t pos = position_.shares().v, lot = cfg_.risk.lot.v;
+            const std::int64_t q = std::min({pos > 0 ? pos : -pos, max_shares, cfg_.risk.max_order_qty.v}) / lot * lot;
+            if (q <= 0 || !close_.free() || !fair_.valid || !feed_ok_) return false;
+            const Side side = pos > 0 ? Side::Sell : Side::Buy;
+            const Price ref{std::llround(fair_.price / static_cast<double>(cfg_.tick.v)) * cfg_.tick.v};
+            const NewOrder o{next_id(), cfg_.instrument, side, ref, Qty{q}, false};
+            const RiskVerdict v = risk_.check(o, fair_.price, position_.shares(), Order{}, ts, Qty{std::max(pos > 0 ? pos : -pos, cfg_.risk.max_position.v)});
+            if (v != RiskVerdict::Ok) { on_risk_reject(v, side, ts); return false; }
+            close_ = Order{o.id, side, ref, o.qty, o.qty, {}, OrderState::Idle};
+            (void)close_.transition(OrderState::PendingNew);
+            closing_ = sign(side) * q;
+            dirty_ = true;
+            journal_.record({ts, JournalKind::OrderSent, side, 2, o.id, ref, o.qty});
+            ++orders_sent_;
+            return gw_.send_on_close(o, ts);
+        } else {
+            return false;
+        }
+    }
+    [[nodiscard]] std::int64_t closing_shares() const noexcept { return closing_; }  // signed, waiting for the auction
+
     // Cross the spread to get flat, e.g. before the close. Returns false if nothing to do.
+    // This sends an order even while the kill switch is tripped. An operator's flatten is meant to; whether a
+    // schedule may is the caller's policy (SessionTimes::flatten_when_killed).
     bool flatten(Timestamp ts) noexcept {
         pull_quotes(ts);
-        const std::int64_t pos = position_.shares().v;
+        hedge_shares_ = 0;  // one book from here on: all of it goes
+        const std::int64_t pos = position_.shares().v + closing_;
         if (pos == 0 || !flat_.free()) return false;
         const BookTop top = book_.top();
         if (!top.two_sided()) return false;
@@ -355,8 +455,14 @@ public:
     }
     [[nodiscard]] std::int64_t queue_holds() const noexcept { return queue_holds_; }
     [[nodiscard]] std::int64_t queue_gated() const noexcept { return queue_gated_; }
+    [[nodiscard]] const NameSelector& selector() const noexcept { return selector_; }
 
 private:
+    [[nodiscard]] bool may_quote() const noexcept { return enabled_ && feed_ok_ && caution_ < 2 && !risk_.kill_switch().tripped(); }
+    [[nodiscard]] bool is_quote(const Order* o) const noexcept { return o == &bid_ || o == &ask_ || o == &bid2_ || o == &ask2_; }
+    // The inventory the quoter manages: everything but the index hedge.
+    [[nodiscard]] std::int64_t quote_position() const noexcept { return position_.shares().v - hedge_shares_; }
+
     [[nodiscard]] QuoteFees quote_fees() const noexcept {
         return QuoteFees{static_cast<double>(-cfg_.fees.maker_fee_e4), cfg_.fees.sec_fee_rate, cfg_.fees.taf_per_share_e4};
     }
@@ -426,7 +532,7 @@ private:
         }
         if (!p.gate || !have || v >= -p.max_loss_ticks * tick) return;
         // The side that reduces inventory is exempt: pulling it would strand the position.
-        if (o.side == Side::Buy ? position_.shares().v < 0 : position_.shares().v > 0) return;
+        if (o.side == Side::Buy ? quote_position() < 0 : quote_position() > 0) return;
         want = QuoteSide{};
         ++queue_gated_;
     }
@@ -467,8 +573,9 @@ private:
 
     void send_new(Order& o, const Order& opposite, const QuoteSide& want, Timestamp ts) noexcept {
         const NewOrder n{next_id(), cfg_.instrument, o.side, want.price, want.qty, false};
-        const RiskVerdict v = risk_.check(n, fair_.price, Qty{position_.shares().v + same_side_working(o)}, opposite, ts);
+        const RiskVerdict v = risk_.check(n, fair_.price, Qty{quote_position() + same_side_working(o)}, opposite, ts);
         if (v != RiskVerdict::Ok) { on_risk_reject(v, o.side, ts); return; }
+        o.cancel_chased = false;
         o.id = n.id; o.price = n.price; o.qty = n.qty; o.leaves = n.qty; o.filled = Qty{0};
         if (!o.transition(OrderState::PendingNew)) { invariant_breach(ts); return; }
         journal_.record({ts, JournalKind::OrderSent, o.side, 0, n.id, n.price, n.qty});
@@ -478,9 +585,10 @@ private:
 
     void send_replace(Order& o, const Order& opposite, const QuoteSide& want, Timestamp ts) noexcept {
         const NewOrder n{o.id, cfg_.instrument, o.side, want.price, want.qty, false};
-        const RiskVerdict v = risk_.check(n, fair_.price, Qty{position_.shares().v + same_side_working(o)}, opposite, ts);
+        const RiskVerdict v = risk_.check(n, fair_.price, Qty{quote_position() + same_side_working(o)}, opposite, ts);
         if (v != RiskVerdict::Ok) { on_risk_reject(v, o.side, ts); send_cancel(o, ts); return; }
         if (!o.transition(OrderState::PendingReplace)) { invariant_breach(ts); return; }
+        o.cancel_chased = false;
         o.pending_price = want.price;
         o.pending_qty = want.qty;
         journal_.record({ts, JournalKind::ReplaceSent, o.side, 0, o.id, want.price, want.qty});
@@ -491,6 +599,7 @@ private:
     void send_cancel(Order& o, Timestamp ts) noexcept {
         if (!o.working()) return;
         if (!o.transition(OrderState::PendingCancel)) { invariant_breach(ts); return; }
+        if (o.cancel_chased) return;  // already on its way
         risk_.charge_cancel(ts);
         journal_.record({ts, JournalKind::CancelSent, o.side, 0, o.id, o.price, o.leaves});
         ++cancels_sent_;
@@ -519,6 +628,18 @@ private:
         send_cancel(ask_, ts);
         send_cancel(bid2_, ts);
         send_cancel(ask2_, ts);
+        if (cfg_.strict_pull) for (Order* o : {&bid_, &ask_, &bid2_, &ask2_}) chase(*o, ts);
+    }
+
+    // An order whose new or replace is still on its way cannot be recalled, but messages keep their order: a cancel
+    // sent now reaches the venue right behind it.
+    void chase(Order& o, Timestamp ts) noexcept {
+        if (o.cancel_chased || (o.state != OrderState::PendingNew && o.state != OrderState::PendingReplace)) return;
+        o.cancel_chased = true;
+        risk_.charge_cancel(ts);
+        journal_.record({ts, JournalKind::CancelSent, o.side, 1, o.id, o.price, o.leaves});
+        ++cancels_sent_;
+        (void)gw_.cancel(o.id, ts);
     }
 
     void apply(Order& o, OrderState to, const ExecutionReport& r) noexcept {
@@ -561,6 +682,8 @@ private:
         if (bid2_.id == id) return &bid2_;
         if (ask2_.id == id) return &ask2_;
         if (flat_.id == id) return &flat_;
+        if (hedge_.id == id) return &hedge_;
+        if (close_.id == id) return &close_;
         return nullptr;
     }
 
@@ -575,6 +698,7 @@ private:
     Quoter quoter_;
     PreTradeRisk risk_;
     ToxicityMonitor toxicity_;
+    NameSelector selector_;
     SignalFeatures signal_;
     double alpha_ticks_{0.0};
     double ext_alpha_ticks_{0.0}, ext_alpha_used_{0.0}, bias_ticks_{0.0};
@@ -588,6 +712,11 @@ private:
     Order bid2_{};
     Order ask2_{};
     Order flat_{};
+    Order hedge_{};  // index hedge, immediate-or-cancel
+    Order close_{};  // waiting for the closing auction
+    std::int64_t hedge_shares_{0};
+    std::int64_t closing_{0};
+    int hedge_wants_{0};
     QueueTracker bid_queue_{};
     QueueTracker ask_queue_{};
     std::uint64_t last_order_ref_{0};

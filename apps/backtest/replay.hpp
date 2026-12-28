@@ -19,6 +19,17 @@ struct SessionTimes {
     std::int64_t start_quoting_ns{(9 * 3600 + 31 * 60) * kNsPerSec};  // 09:31, after the open settles
     std::int64_t stop_quoting_ns{(15 * 3600 + 59 * 60) * kNsPerSec};  // 15:59
     std::int64_t flatten_ns{(15 * 3600 + 59 * 60 + 30) * kNsPerSec};  // 15:59:30, cross to flat
+    // The scheduled flatten while the kill switch is tripped. true: it still crosses the spread (the backtest, as
+    // always). false: a killed engine sends nothing on a schedule; the position waits for an operator's flatten, or
+    // for a re-arm before the close, after which the schedule catches up.
+    bool flatten_when_killed{true};
+    std::int64_t close_ns{16 * 3600 * kNsPerSec};
+    // Closing-auction unwind: at this time commit the position to the closing cross (0 = off). The commitment is at
+    // most `auction_participation` of the auction size expected from the day's volume so far; the rest is flattened
+    // at flatten_ns as usual.
+    std::int64_t auction_send_ns{0};
+    double auction_participation{0.10};
+    double auction_volume_fraction{0.05};
 };
 
 struct BacktestConfig {
@@ -152,6 +163,13 @@ public:
         if (e.type == MarketEventType::Halt && !halted_) { halted_ = true; mm_.enable(false, e.ts); }
     }
 
+    void on_cross(const AuctionCross& c) noexcept {
+        if (cfg_.session.auction_send_ns <= 0) return;  // off: a cross must not even advance the clock
+        venue_.advance_to(c.ts);
+        venue_.on_cross(c);
+        venue_.deliver(c.ts + cfg_.venue.report_latency_ns, [this](const ExecutionReport& r) { on_report(r); });
+    }
+
     void on_level(Side s, Price p, Qty q) noexcept {
         venue_.on_level(s, p, q);
         mm_.on_level(s, p, q);
@@ -167,7 +185,15 @@ public:
         clock_.t = ts;
         if (!started_ && t >= cfg_.session.start_quoting_ns && !halted_) { started_ = true; mm_.enable(operator_on_, ts); }
         if (!stopped_ && t >= cfg_.session.stop_quoting_ns) { stopped_ = true; mm_.enable(false, ts); }
-        if (!flattened_ && t >= cfg_.session.flatten_ns) { flattened_ = true; mm_.flatten(ts); }
+        if (cfg_.session.auction_send_ns > 0 && !auction_done_ && t >= cfg_.session.auction_send_ns) {
+            auction_done_ = true;
+            const double expected = cfg_.session.auction_volume_fraction * static_cast<double>(res_.market_volume);
+            if (!stopped_) (void)mm_.send_on_close(static_cast<std::int64_t>(cfg_.session.auction_participation * expected), ts);
+        }
+        if (!flattened_ && t >= cfg_.session.flatten_ns) {
+            if (cfg_.session.flatten_when_killed || !mm_.killed()) { flattened_ = true; mm_.flatten(ts); }
+            else if (t >= cfg_.session.close_ns) flattened_ = true;  // too late: never trade after hours on a schedule
+        }
         if (t >= next_timer_) {
             mm_.on_timer(ts);
             next_timer_ = t + cfg_.timer_period_ns;
@@ -296,7 +322,7 @@ private:
     std::size_t diag_next_{0};
     std::int64_t last_t_{0};
     std::int64_t next_timer_{0};
-    bool started_{false}, stopped_{false}, flattened_{false}, halted_{false};
+    bool started_{false}, stopped_{false}, flattened_{false}, halted_{false}, auction_done_{false};
     double spread_time_sum_{0}, two_sided_time_{0}, quoting_time_{0}, abs_pos_time_{0};
     double high_{0}, low_{1e300};
 };
