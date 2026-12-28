@@ -66,6 +66,10 @@ struct Checker {
         book.add(s, p, d);
         if (replay) replay->on_level_delta(s, p, d);
     }
+    void on_cross(const AuctionCross& c) {
+        if (c.shares.v <= 0 || c.price.v <= 0) fail("an empty cross got through", iter);
+        if (replay) replay->on_cross(c);
+    }
     void on_message_end(Timestamp t) {
         for (auto& [k, v] : pending) {
             if (v != 0) fail("events and level deltas disagree", iter);
@@ -189,6 +193,18 @@ int main(int argc, char** argv) {
         Gen g{std::mt19937_64(seed * 1'000'003 + it), 34'200'000'000'000ULL, {}, 1};
         BacktestConfig cfg;
         cfg.mm.risk.collar_ticks = 1'000'000;
+        const bool features = it % 2 == 1;  // the optional features and the strict pull, driven by the same hostile input
+        if (features) {
+            cfg.mm.strict_pull = true;
+            cfg.mm.selection.enabled = it % 4 == 1;
+            cfg.mm.selection.warmup_ns = cfg.mm.selection.cooloff_ns = kNsPerMs;
+            cfg.mm.hedge_max_position = Qty{1000};
+            cfg.mm.risk.max_order_qty = Qty{2000};
+            cfg.session.start_quoting_ns = 34'200 * kNsPerSec;
+            cfg.session.auction_send_ns = 34'200 * kNsPerSec + 1;
+            cfg.session.auction_volume_fraction = 1.0;
+            cfg.session.flatten_when_killed = false;
+        }
         ReplaySession replay(cfg);
         Checker chk{&replay, it, OrderBook{Price{100}}, {}, {}};
         itch::EventSource<Checker> src(chk, 1 << 10);  // small store, so capacity limits get exercised too
@@ -207,12 +223,14 @@ int main(int argc, char** argv) {
             } else {
                 m.resize(g.u32(0, 64));
                 for (auto& b : m) b = static_cast<std::uint8_t>(g.u32(0, 255));
-                if (!m.empty()) m[0] = static_cast<std::uint8_t>("AFECXDUPHSR"[g.u32(0, 10)]);
+                if (!m.empty()) m[0] = static_cast<std::uint8_t>("AFECXDUPHSRQ"[g.u32(0, 11)]);
             }
             // The decoder gets exactly the bytes of the message: a heap copy, so ASan sees any overread.
             std::vector<std::uint8_t> exact(m.begin(), m.end());
             if (!src.on_message(exact.empty() ? nullptr : exact.data(), exact.size())) ++rejected;
             ++messages;
+            if (features && i % 16 == 0) (void)replay.market_maker().hedge(static_cast<std::int64_t>(g.u32(0, 4000)) - 2000, Timestamp{static_cast<std::int64_t>(g.ts)});
+            if (std::llabs(replay.market_maker().hedge_shares()) > 1000) fail("hedge above its limit", it);
         }
         (void)replay.finish(Timestamp{static_cast<std::int64_t>(g.ts)});
     }
