@@ -1,0 +1,321 @@
+// Live symbol selection, the index hedge, the closing auction, and the two safety rules: nothing in flight outlives
+// a "stop quoting", and a killed engine sends nothing on a schedule.
+#include <gtest/gtest.h>
+
+#include <random>
+#include <vector>
+
+#include "adapters/inbound/itch/itch_events.hpp"
+#include "application/portfolio_coordinator.hpp"
+#include "apps/backtest/replay.hpp"
+
+using namespace qa;
+
+namespace {
+constexpr std::int64_t kBid = 100'000, kAsk = 100'100;
+Timestamp us(std::int64_t v) { return Timestamp{v * kNsPerUs}; }
+constexpr std::int64_t hms(int h, int m, int s) { return (h * 3600LL + m * 60 + s) * kNsPerSec; }
+
+struct Rig {
+    SimVenue venue;
+    SimClock clock;
+    MemoryJournal journal{1024};
+    MarketMaker<SimVenue, SimClock, MemoryJournal> mm;
+    explicit Rig(MarketMakerConfig c = config(), SimVenueConfig v = {}) : venue(v), mm(c, venue, clock, journal) {
+        level(Side::Buy, kBid, 1000);
+        level(Side::Sell, kAsk, 1000);
+    }
+    static MarketMakerConfig config() { MarketMakerConfig c; c.book_includes_own_orders = false; c.strict_pull = true; c.risk.max_msgs_per_second = 100'000; c.risk.max_order_qty = Qty{2000}; return c; }
+    void level(Side s, std::int64_t px, std::int64_t q) { venue.on_level(s, Price{px}, Qty{q}); mm.on_level(s, Price{px}, Qty{q}); }
+    void run(Timestamp t) { venue.advance_to(t); venue.deliver(t, [this](const ExecutionReport& r) { mm.on(r); }); }
+    void trade(Side resting, std::int64_t px, std::int64_t q, Timestamp t) { run(t); venue.on_event({t, MarketEventType::Execute, resting, Price{px}, Qty{q}, 999}); run(us(t.ns / 1000 + 100)); }
+    // A position of `n` lots of 200, bought through the market maker's own bid.
+    std::int64_t buy(Timestamp t) {
+        mm.on_book_changed(t);
+        run(us(t.ns / 1000 + 100));
+        trade(Side::Buy, kBid - 100, 200, us(t.ns / 1000 + 200));  // trades through our bid
+        return mm.position().shares().v;
+    }
+};
+std::size_t count(const Rig& r, JournalKind k) {
+    std::size_t n = 0;
+    for (const auto& e : r.journal.events()) n += e.kind == k;
+    return n;
+}
+}  // namespace
+
+TEST(StrictPull, CancelFollowsAnOrderInFlight) {
+    Rig r;
+    r.mm.on_book_changed(us(1'000));  // both quotes are on their way
+    r.mm.enable(false, us(1'010));
+    EXPECT_EQ(count(r, JournalKind::CancelSent), 2u);
+    r.run(us(1'060));  // latency 50 us: the orders arrived at 1050, the cancels at 1060
+    EXPECT_EQ(r.venue.resting(), 0u);
+    r.run(us(2'000));
+    r.mm.on_book_changed(us(2'000));
+    EXPECT_EQ(count(r, JournalKind::CancelSent), 2u);  // one cancel per order is enough
+    EXPECT_TRUE(r.mm.bid().free() && r.mm.ask().free());
+    EXPECT_FALSE(r.mm.killed());
+}
+
+TEST(StrictPull, WithoutItTheOrderStaysAtTheVenue) {  // the behaviour the flag exists to remove
+    auto c = Rig::config();
+    c.strict_pull = false;
+    Rig r(c);
+    r.mm.on_book_changed(us(1'000));
+    r.mm.enable(false, us(1'010));
+    r.run(us(5'000));
+    r.level(Side::Buy, kBid, 900);
+    r.mm.on_book_changed(us(5'000));
+    r.run(us(9'000));
+    EXPECT_EQ(r.venue.resting(), 2u);
+}
+
+TEST(StrictPull, QuotingAllowedAgainBeforeTheCancelLands) {
+    Rig r;
+    r.mm.on_book_changed(us(1'000));
+    r.run(us(1'100));
+    r.level(Side::Buy, kBid, 0);  // the touch drops: the bid is re-priced
+    r.level(Side::Buy, kBid - 100, 1000);
+    r.mm.on_book_changed(us(1'200));
+    ASSERT_EQ(r.mm.bid().state, OrderState::PendingReplace);
+    r.mm.on_feed_state(false, us(1'210));
+    r.mm.on_feed_state(true, us(1'220));
+    r.run(us(1'275));  // "replaced" is in, "cancelled" is not
+    r.mm.on_book_changed(us(1'276));
+    r.run(us(1'400));
+    r.mm.on_book_changed(us(1'400));
+    r.run(us(1'600));
+    EXPECT_FALSE(r.mm.killed());
+    EXPECT_EQ(r.venue.resting(), 2u);  // and it quotes again
+}
+
+TEST(StrictPull, RandomStopsNeverLeaveAnythingResting) {
+    std::mt19937_64 rng(7);
+    for (int how = 0; how < 4; ++how) {
+        Rig r;
+        std::int64_t t = 1'000;
+        for (int i = 0; i < 2'000; ++i) {
+            for (int k = 0; k < 6; ++k) {  // a moving market with orders in every state
+                t += static_cast<std::int64_t>(rng() % 60);
+                r.run(us(t));
+                r.level(Side::Buy, kBid, rng() % 3 ? 100 * static_cast<std::int64_t>(1 + rng() % 9) : 0);
+                r.level(Side::Buy, kBid - 100, 500);
+                r.level(Side::Sell, kAsk, rng() % 3 ? 100 * static_cast<std::int64_t>(1 + rng() % 9) : 0);
+                r.level(Side::Sell, kAsk + 100, 500);
+                r.mm.on_book_changed(us(t));
+            }
+            switch (how) {
+                case 0: r.mm.enable(false, us(t)); break;
+                case 1: r.mm.on_feed_state(false, us(t)); break;
+                case 2: r.mm.trip_kill_switch(us(t)); break;
+                default: r.mm.set_overlay(2, 0.0, us(t));
+            }
+            r.run(us(t + 50));  // one order latency later
+            ASSERT_EQ(r.venue.resting(), 0u) << "stop " << how << " round " << i;
+            t += 300;
+            r.mm.on_book_changed(us(t));
+            r.run(us(t));
+            ASSERT_EQ(r.venue.resting(), 0u);
+            if (how != 2) { ASSERT_FALSE(r.mm.killed()) << "stop " << how << " round " << i; }
+            r.mm.enable(true, us(t));
+            r.mm.on_feed_state(true, us(t));
+            r.mm.set_overlay(0, 0.0, us(t));
+            if (how == 2) r.mm.rearm_kill_switch(us(t));
+        }
+        EXPECT_GT(r.mm.orders_sent(), 2'000);
+    }
+}
+
+namespace {
+// Buys 200 at 15:58, then the kill switch trips. Returns the position after stepping the clock through `until`.
+std::int64_t killed_session(bool flatten_when_killed, std::int64_t rearm_at, std::int64_t until) {
+    BacktestConfig cfg;
+    cfg.session.flatten_when_killed = flatten_when_killed;
+    ReplaySession s(cfg);
+    s.on_level(Side::Buy, Price{kBid}, Qty{1000});
+    s.on_level(Side::Buy, Price{kBid - 100}, Qty{1000});
+    s.on_level(Side::Sell, Price{kAsk}, Qty{1000});
+    std::int64_t t = hms(15, 58, 0);
+    s.on_message_end(Timestamp{t});
+    s.on_message_end(Timestamp{t + kNsPerSec});
+    s.on_event({Timestamp{t + 2 * kNsPerSec}, MarketEventType::Execute, Side::Buy, Price{kBid - 100}, Qty{200}, 5});
+    s.on_message_end(Timestamp{t + 3 * kNsPerSec});
+    EXPECT_EQ(s.market_maker().position().shares().v, 200);
+    s.market_maker().trip_kill_switch(Timestamp{t + 3 * kNsPerSec});
+    for (t += 4 * kNsPerSec; t <= until; t += kNsPerSec) {
+        if (t == rearm_at) s.market_maker().rearm_kill_switch(Timestamp{t});
+        s.on_message_end(Timestamp{t});
+        s.pump(Timestamp{t + kNsPerMs});
+    }
+    return s.market_maker().position().shares().v;
+}
+}  // namespace
+
+TEST(ScheduledFlatten, PolicyWhileKilled) {
+    EXPECT_EQ(killed_session(true, 0, hms(15, 59, 50)), 0);     // the backtest's behaviour
+    EXPECT_EQ(killed_session(false, 0, hms(16, 5, 0)), 200);    // a killed engine sends nothing by itself
+    EXPECT_EQ(killed_session(false, hms(15, 59, 45), hms(15, 59, 50)), 0);  // re-armed in time: the schedule catches up
+    EXPECT_EQ(killed_session(false, hms(16, 1, 0), hms(16, 5, 0)), 200);    // re-armed after the close: it does not
+}
+
+TEST(ScheduledFlatten, OperatorFlattenWorksWhileKilled) {
+    Rig r;
+    ASSERT_EQ(r.buy(us(1'000)), 200);
+    r.mm.trip_kill_switch(us(2'000));
+    EXPECT_TRUE(r.mm.flatten(us(2'100)));
+    r.run(us(3'000));
+    EXPECT_EQ(r.mm.position().shares().v, 0);
+}
+
+TEST(NameSelector, HysteresisCoolOffAndMarkouts) {
+    SelectionPolicy p;
+    p.enabled = true; p.half_life_s = 0.001; p.min_fills = 3; p.cooloff_ns = 100 * kNsPerSec; p.warmup_ns = 10 * kNsPerSec;
+    NameSelector s(p);
+    auto at = [&](std::int64_t sec, double spread, double depth = 1000, double mid = 100'050) { return s.observe(Timestamp{sec * kNsPerSec}, spread, depth, mid, 100); };
+    EXPECT_FALSE(at(1, 1.0));    // still watching
+    EXPECT_TRUE(at(12, 1.0));
+    EXPECT_TRUE(at(13, 1.5));    // between the limits: no change
+    EXPECT_FALSE(at(14, 2.0));
+    EXPECT_FALSE(at(50, 1.0));   // cooling off
+    EXPECT_FALSE(at(115, 1.5));  // cooled off, but not good enough to come back
+    EXPECT_TRUE(at(116, 1.0));
+    EXPECT_FALSE(at(117, 1.0, 200));  // thin queue
+    EXPECT_TRUE(at(300, 1.0));
+    for (int i = 0; i < 3; ++i) s.on_fill(Timestamp{301 * kNsPerSec}, Side::Buy, Price{100'100}, Qty{100}, 20);
+    EXPECT_TRUE(at(305, 1.0));   // 4 s after the fills: not scored yet
+    EXPECT_EQ(s.scored(), 0);
+    EXPECT_FALSE(at(306, 1.0));  // bought 100100, now 100050, +20 rebate: -0.3 ticks a share
+}
+
+TEST(NameSelector, UnselectedNameOnlyUnwinds) {
+    auto c = Rig::config();
+    c.selection.enabled = true;
+    c.selection.warmup_ns = kNsPerSec;
+    Rig r(c);
+    r.mm.on_book_changed(us(1'000));
+    EXPECT_TRUE(r.mm.bid().free());  // not selected yet: no quote at all
+    r.mm.on_timer(us(2'000));
+    r.mm.on_timer(us(1'100'000));
+    ASSERT_EQ(r.buy(us(1'200'000)), 200);
+    r.level(Side::Sell, kAsk, 0);
+    r.level(Side::Sell, kAsk + 400, 1000);  // the spread blows out
+    for (int i = 2; i < 400; ++i) r.mm.on_timer(us(i * 1'000'000));
+    ASSERT_FALSE(r.mm.selector().on());
+    r.mm.on_book_changed(us(400'000'000));
+    r.run(us(400'001'000));
+    r.mm.on_book_changed(us(400'002'000));
+    r.run(us(400'003'000));
+    EXPECT_FALSE(r.mm.bid().working());
+    ASSERT_TRUE(r.mm.ask().working());
+    EXPECT_EQ(r.mm.ask().leaves.v, 200);  // exactly the inventory
+}
+
+TEST(Hedge, Band) {
+    const HedgePolicy p{50'000, 10'000};
+    EXPECT_EQ(hedge_trade_usd(p, 50'000), 0);
+    EXPECT_EQ(hedge_trade_usd(p, 60'000), -50'000);
+    EXPECT_EQ(hedge_trade_usd(p, -60'000), 50'000);
+    EXPECT_EQ(hedge_trade_usd(HedgePolicy{}, 1e9), 0);
+    EXPECT_EQ(hedge_trade_usd(p, std::nan("")), 0);
+}
+
+TEST(Hedge, GoesThroughRiskAndNeverMeetsOurOwnQuote) {
+    auto c = Rig::config();
+    c.hedge_max_position = Qty{500};
+    Rig r(c);
+    r.mm.on_book_changed(us(1'000));
+    r.run(us(1'100));
+    ASSERT_TRUE(r.mm.ask().working());
+    EXPECT_FALSE(r.mm.hedge(700, us(1'200)));  // our own ask is in the way: it goes first
+    EXPECT_EQ(r.mm.ask().state, OrderState::PendingCancel);
+    r.run(us(1'400));
+    r.mm.on_book_changed(us(1'400));
+    EXPECT_TRUE(r.mm.ask().free());            // and does not come back meanwhile
+    EXPECT_TRUE(r.mm.hedge(700, us(1'400)));
+    r.run(us(1'600));
+    EXPECT_EQ(r.mm.hedge_shares(), 500);       // its own limit
+    EXPECT_EQ(r.mm.position().shares().v, 500);
+    EXPECT_NEAR(r.mm.position().fees_usd(), 500 * 0.0030, 1e-9);
+    EXPECT_FALSE(r.mm.hedge(100, us(1'700)));
+    (void)r.mm.hedge(0, us(1'700));
+    r.mm.on_book_changed(us(1'800));
+    r.run(us(1'900));
+    EXPECT_TRUE(r.mm.ask().working());         // the hedge is not inventory: quoting is two-sided again
+    r.mm.trip_kill_switch(us(2'000));
+    r.run(us(2'200));
+    EXPECT_FALSE(r.mm.hedge(-300, us(2'200)));
+    r.run(us(2'400));
+    EXPECT_EQ(r.mm.hedge_shares(), 500);
+}
+
+TEST(Hedge, OffUnlessTheInstrumentHasALimit) {
+    Rig r;
+    r.mm.on_book_changed(us(1'000));
+    EXPECT_FALSE(r.mm.hedge(500, us(1'100)));
+    EXPECT_FALSE(r.mm.hedge(500, us(1'300)));
+    EXPECT_EQ(count(r, JournalKind::CancelSent), 0u);
+}
+
+TEST(Auction, CapFeeAndFallback) {
+    auto c = Rig::config();
+    SimVenueConfig v;
+    v.close_participation = 0.1;
+    Rig r(c, v);
+    ASSERT_EQ(r.buy(us(1'000)), 200);
+    const double fees = r.mm.position().fees_usd();
+    EXPECT_TRUE(r.mm.send_on_close(150, us(2'000)));
+    EXPECT_EQ(r.mm.closing_shares(), -100);  // whole lots only
+    EXPECT_TRUE(r.mm.flatten(us(3'000)));    // sells what was not committed
+    r.run(us(4'000));
+    EXPECT_EQ(r.mm.position().shares().v, 100);
+    r.run(us(5'000));
+    const double before = r.mm.position().fees_usd();
+    r.venue.on_cross({us(6'000), 'O', Price{kBid}, Qty{100'000}});  // not the closing cross
+    r.venue.on_cross({us(6'000), 'C', Price{kBid + 50}, Qty{700}});  // 10% of 700 = 70 shares for us
+    r.run(us(7'000));
+    EXPECT_EQ(r.mm.position().shares().v, 30);
+    EXPECT_EQ(r.mm.closing_shares(), 0);
+    EXPECT_GT(before, fees);
+    const double reg = static_cast<double>(FeeSchedule{}.regulatory_e4(Side::Sell, Price{kBid + 50})) / 1e4;
+    EXPECT_NEAR(r.mm.position().fees_usd() - before, 70 * (0.0016 + reg), 1e-9);
+}
+
+TEST(Auction, LateOrKilledMeansNoCommitment) {
+    Rig r;
+    ASSERT_EQ(r.buy(Timestamp{hms(15, 54, 0)}), 200);
+    const Timestamp late{hms(15, 55, 0)};
+    EXPECT_TRUE(r.mm.send_on_close(1000, late));
+    r.run(Timestamp{late.ns + kNsPerSec});
+    EXPECT_EQ(r.mm.closing_shares(), 0);  // rejected: the flatten will take all of it
+    r.mm.trip_kill_switch(late);
+    EXPECT_FALSE(r.mm.send_on_close(1000, late));
+    EXPECT_EQ(r.mm.closing_shares(), 0);
+}
+
+TEST(ItchCross, DecodesAndRejects) {
+    struct Sink {
+        std::vector<AuctionCross> seen;
+        int other{0};
+        void on_event(const MarketEvent&) { ++other; }
+        void on_level_delta(Side, Price, Qty) { ++other; }
+        void on_message_end(Timestamp) { ++other; }
+        void on_cross(const AuctionCross& c) { seen.push_back(c); }
+    } sink;
+    itch::EventSource<Sink> src(sink);
+    std::uint8_t m[40]{};
+    m[0] = 'Q'; m[10] = 9; m[17] = 0x01; m[18] = 0x00; m[29] = 0x27; m[30] = 0x10; m[39] = 'C';
+    EXPECT_TRUE(src.on_message(m, 40));
+    ASSERT_EQ(sink.seen.size(), 1u);
+    EXPECT_EQ(sink.seen[0].shares.v, 256);
+    EXPECT_EQ(sink.seen[0].price.v, 10'000);
+    EXPECT_EQ(sink.seen[0].type, 'C');
+    EXPECT_EQ(sink.seen[0].ts.ns, 9);
+    EXPECT_FALSE(src.on_message(m, 39));
+    m[17] = 0;
+    EXPECT_TRUE(src.on_message(m, 40));  // no shares: the cross did not happen
+    m[11] = 0xFF;
+    EXPECT_TRUE(src.on_message(m, 40));  // absurd size: ignored
+    EXPECT_EQ(sink.seen.size(), 1u);
+    EXPECT_EQ(sink.other, 0);
+}

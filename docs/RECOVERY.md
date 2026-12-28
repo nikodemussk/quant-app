@@ -37,7 +37,11 @@ Either process can be restarted alone. Do not delete the ring files while the ot
   the venue or a drop copy before anyone re-arms.
 - **Process crash, not power cut.** Use `--journal-fsync 1` to survive a power cut; it is slow, and not tested that way.
 - **Not restored:** the toxicity monitor's recent fills and the order counters. They restart from zero.
-- The scheduled flatten at 15:59:30 still runs while killed, as it did before.
+- **A killed engine sends nothing by itself.** The scheduled flatten at 15:59:30 is skipped while the kill switch is
+  tripped, so a position can stay open overnight. Someone must act: *Flatten* in the console works while killed, and
+  a re-arm before 16:00 lets the schedule catch up. `--flatten-when-killed 1` restores the old behaviour.
+- When quoting stops (switched off, feed gap, event pause, kill), a cancel also follows every order whose last message
+  is still in flight. Such an order can rest only for the time between the two messages.
 - An operator re-arming needs a living warm path.
 
 ## Tests

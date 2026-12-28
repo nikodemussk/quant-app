@@ -337,7 +337,7 @@ def warm():
         after = read_journal(open(run0 + "/engine.journal", "rb").read(), len(hot))[0]
         extra = sum(len(after[i]) - len(fills[i]) for i in fills)
         maker = sum(1 for i in fills for f in after[i][len(fills[i]):] if f[3] == 0)
-        check(maker == 0, f"and no passive fill after it ({extra} fills, all from the scheduled flatten before the close)")
+        check(extra == 0, f"and no fill after it: a killed engine does not even run the scheduled flatten ({extra} fills, {maker} passive)")
     finally:
         w.kill(); w.wait()
         if e.poll() is None:

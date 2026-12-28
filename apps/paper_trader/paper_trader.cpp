@@ -195,7 +195,12 @@ int run(std::map<std::string, std::string>& a) {
     // The backtester's own defaults for these two, so results are comparable.
     cfg.mm.risk.max_position = cfg.mm.quote.max_position;
     cfg.mm.risk.max_order_qty = Qty{std::max<std::int64_t>(cfg.mm.quote.max_position.v, 500)};
-    Desk desk(names, cfg, get("--pull-on-gap", "1") != "0");
+    // Orders in flight are cancelled whenever quoting stops, and a killed desk sends nothing on a schedule. Off only in
+    // the measuring mode that keeps quoting through gaps, which must reproduce the backtest order for order.
+    const bool pull_on_gap = get("--pull-on-gap", "1") != "0";
+    cfg.mm.strict_pull = pull_on_gap;
+    cfg.session.flatten_when_killed = !pull_on_gap;
+    Desk desk(names, cfg, pull_on_gap);
 
     net::Fd sock = net::udp_bind(listen, policy);
     mold::UdpRewinder rewinder(net::udp_connect(net::parse_endpoint(get("--rewinder", "127.0.0.1:18161")), policy), {});

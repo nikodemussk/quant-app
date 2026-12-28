@@ -19,6 +19,14 @@ enum class MarketEventType : std::uint8_t {
     Halt = 7            // trading halted or paused
 };
 
+// The official print of an auction. Reported apart from MarketEvent: it changes no book.
+struct AuctionCross {
+    Timestamp ts;
+    char type;      // 'O' opening, 'C' closing, 'H' halt or IPO, 'I' intraday
+    Price price;
+    Qty shares;     // both sides matched
+};
+
 struct MarketEvent {
     Timestamp ts;
     MarketEventType type;

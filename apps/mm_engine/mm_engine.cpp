@@ -5,6 +5,7 @@
 //   mm_engine --root data/itch/subsets/20190130 --symbols INTC,CSCO,AMD,QQQ [--run-dir run] [--speed 60]
 //             [--start-at 09:25] [--latency-us 50] [--exit-when-done 1]
 //             [--warm-timeout-ms 2000 | --no-warm 1] [--journal PATH|off] [--journal-fsync 1] [--new-session 1]
+//             [--flatten-when-killed 1]
 //
 // --speed      exchange seconds per wall second (0 = as fast as possible); messages before --start-at are
 //              replayed at full speed, so a session starts warm.
@@ -172,6 +173,9 @@ int main(int argc, char** argv) {
     BacktestConfig cfg;
     cfg.venue.order_latency_ns = static_cast<std::int64_t>(std::stod(arg(a, "--latency-us", "50")) * 1000.0);
     cfg.venue.report_latency_ns = cfg.venue.order_latency_ns / 2;
+    cfg.mm.strict_pull = true;  // no order in flight may outlive a disable, a feed gap, an event pause or a kill
+    // A killed engine sends nothing by itself, not even the 15:59:30 flatten. An operator's flatten still works.
+    cfg.session.flatten_when_killed = arg(a, "--flatten-when-killed", "0") == "1";
 
     std::vector<Symbol> syms(names.size());
     std::uint64_t total_bytes = 0;

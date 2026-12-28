@@ -24,7 +24,7 @@ namespace qa::itch {
 // Message lengths from the spec (excluding the 2-byte BinaryFILE length prefix).
 inline constexpr std::size_t kLenSystemEvent = 12, kLenStockDirectory = 39, kLenAddOrder = 36,
                              kLenAddOrderMpid = 40, kLenExecuted = 31, kLenExecutedWithPrice = 36,
-                             kLenCancel = 23, kLenDelete = 19, kLenReplace = 35, kLenTrade = 44;
+                             kLenCancel = 23, kLenDelete = 19, kLenReplace = 35, kLenTrade = 44, kLenCross = 40;
 
 // Common header: type(1) locate(2) tracking(2) timestamp(6, ns since midnight).
 struct Header {
