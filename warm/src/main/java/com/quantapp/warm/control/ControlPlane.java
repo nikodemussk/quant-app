@@ -39,6 +39,7 @@ public final class ControlPlane {
     private final Map<Long, Command> commands = new LinkedHashMap<>();
     private final Map<Long, Proposal> proposals = new LinkedHashMap<>();
     private final Map<Long, Long> proposalBySeq = new HashMap<>();
+    private final Map<Long, Map<String, Double>> proposedChanges = new HashMap<>();
 
     public ControlPlane(MappedRing control, AuditLog audit) {
         this.control = control;
@@ -128,11 +129,24 @@ public final class ControlPlane {
         Proposal p = new Proposal(nextProposal++, symId, symbol, operator, reason, before, after, raised, System.currentTimeMillis(),
                 Status.PENDING_APPROVAL, null);
         proposals.put(p.id(), p);
+        proposedChanges.put(p.id(), Map.copyOf(changes));
         audit.record(operator, "propose", detail + " raises " + raised, "proposal " + p.id() + " waits for a second person");
         return p;
     }
 
-    public Command approve(long proposalId, String approver) {
+    public Command approve(long proposalId, String approver) { return approve(proposalId, approver, null); }
+
+    /** Id of the symbol a proposal concerns, or -1. */
+    public int proposalSymbol(long proposalId) {
+        Proposal p = proposals.get(proposalId);
+        return p == null ? -1 : p.symId();
+    }
+
+    /**
+     * Approval applies the proposed changes on top of {@code current}, the parameters in force now: anything changed
+     * since the proposal was made (a limit lowered, for instance) stays as it is instead of being silently undone.
+     */
+    public Command approve(long proposalId, String approver, Params current) {
         need(approver);
         Proposal p = proposals.get(proposalId);
         if (p == null || p.status() != Status.PENDING_APPROVAL) throw new IllegalArgumentException("no open proposal " + proposalId);
@@ -141,6 +155,10 @@ public final class ControlPlane {
             throw new IllegalArgumentException("four eyes: " + approver + " proposed this, so someone else must approve it");
         }
         if (isSystem(approver)) throw new IllegalArgumentException("the system cannot approve");
+        if (current != null) {
+            Params after = current.with(proposedChanges.get(proposalId));
+            p = new Proposal(p.id(), p.symId(), p.symbol(), p.proposer(), p.reason(), current, after, p.raised(), p.wallMs(), p.status(), null);
+        }
         long seq = nextSeq++;
         proposals.put(proposalId, new Proposal(p.id(), p.symId(), p.symbol(), p.proposer(), p.reason(), p.before(), p.after(), p.raised(),
                 p.wallMs(), Status.APPROVED, approver));

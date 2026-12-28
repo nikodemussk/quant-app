@@ -25,6 +25,7 @@ public final class AuditLog implements AutoCloseable {
     private final List<Entry> recent = new ArrayList<>();
     private String lastHash;
     private long seq;
+    private volatile java.util.function.Consumer<Entry> listener = e -> { };
 
     public AuditLog(Path path) throws IOException {
         this.path = path;
@@ -63,8 +64,12 @@ public final class AuditLog implements AutoCloseable {
         lastHash = hash;
         recent.add(e);
         if (recent.size() > 500) recent.remove(0);
+        listener.accept(e);
         return e;
     }
+
+    /** Told about every entry, on the thread that wrote it: must be quick and thread-safe. */
+    public void onEntry(java.util.function.Consumer<Entry> l) { listener = l; }
 
     public synchronized List<Entry> recent() { return new ArrayList<>(recent); }
 

@@ -15,7 +15,7 @@ warm   needs Java. Each trial SIGKILLs the warm path while the engine quotes and
        a living warm path, a missing warm path, a second engine, a damaged journal.
 --day holds <SYM>_ITCH50.bin files (synth_gen output works). Exits 0 when everything holds.
 """
-import argparse, json, mmap, os, random, shutil, signal, statistics, struct, subprocess, sys, tempfile, time, urllib.error, urllib.request, zlib
+import argparse, http.cookiejar, json, mmap, os, random, secrets, shutil, signal, statistics, struct, subprocess, sys, tempfile, time, urllib.error, urllib.request, zlib
 
 ap = argparse.ArgumentParser()
 ap.add_argument("mode", choices=["crash", "warm"])
@@ -180,20 +180,38 @@ def crash():
 
 # ---- warm path ------------------------------------------------------------------------------------
 def warm_path(run):
-    return subprocess.Popen(["java", "-jar", args.jar, "--run-dir", run, "--port", str(args.port), "--ingest", "off", "--tickstore-dir", run + "/ticks",
+    return subprocess.Popen(["java", "-jar", args.jar, "--run-dir", run, "--port", str(args.port), "--ingest", "off", "--users", run + "/users.json",
+                             "--sessions-dir", run + "/sessions", "--tickstore-dir", run + "/ticks",
                              "--max-drawdown-usd", "1000000"], stdout=open(run + "/warm.log", "a"), stderr=subprocess.STDOUT)
 
 
-def api(path, body=None):
+PASSWORD = secrets.token_urlsafe(18)  # for this run only
+JAR = http.cookiejar.CookieJar()
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(JAR))
+
+
+def add_user(users):
+    subprocess.run(["java", "-cp", args.jar, "com.quantapp.warm.auth.UserAdmin", "add", "tester", "--role", "trader", "--users", users,
+                    "--password-stdin"], input=PASSWORD + "\n", text=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def request(path, body):
     req = urllib.request.Request(f"http://127.0.0.1:{args.port}{path}", data=None if body is None else json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=5) as r:
-            return json.loads(r.read())
+        with OPENER.open(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
-        return json.loads(e.read())
+        return e.code, json.loads(e.read())
     except OSError:
-        return {}
+        return 0, {}
+
+
+def api(path, body=None):
+    code, r = request(path, body)
+    if code == 401 and request("/api/login", {"user": "tester", "password": PASSWORD})[0] == 200:
+        code, r = request(path, body)  # sessions live in memory, so a restarted warm path wants a new sign-in
+    return r if code else {}
 
 
 def state(pred, timeout=20):
@@ -204,7 +222,7 @@ def state(pred, timeout=20):
 
 
 def rearm():
-    return until(lambda: api("/api/rearm", {"operator": "tester", "reason": "fault injection"}).get("ok"), 10, 0.1)
+    return until(lambda: api("/api/rearm", {"reason": "fault injection"}).get("ok"), 10, 0.1)
 
 
 working = lambda s: sum(x.get("working", 0) for x in s["symbols"])
@@ -235,6 +253,8 @@ def time_to_zero(run, mark, t0, wait):
 def warm():
     tmp = tempfile.mkdtemp(prefix="qa-warm-")
     run = tmp + "/main"
+    os.makedirs(run)
+    add_user(run + "/users.json")
     # nothing trades before a warm path was ever there
     e = engine(run, "--warm-timeout-ms", str(args.timeout_ms), speed=args.speed)
     time.sleep(1.5)
@@ -280,7 +300,7 @@ def warm():
         good = 0
         for t in range(5):
             check(bool(state(lambda s: working(s) > 0)), f"engine crash {t}: quoting before", True)
-            api("/api/params", {"operator": "tester", "symbol": SYMS[0], "changes": {"maxPosition": 1500 - 100 * t}, "reason": "must survive"})
+            api("/api/params", {"symbol": SYMS[0], "changes": {"maxPosition": 1500 - 100 * t}, "reason": "must survive"})
             time.sleep(random.uniform(0.5, 1.2))
             kill9(e)
             fills, _, _ = read_journal(open(run + "/engine.journal", "rb").read())

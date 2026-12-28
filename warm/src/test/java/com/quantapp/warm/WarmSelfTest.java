@@ -29,8 +29,10 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class WarmSelfTest {
     private static int passed, failed;
 
+    private static final boolean VERBOSE = Boolean.getBoolean("verbose");  // -Dverbose=true lists every check
+
     private static void check(boolean ok, String what) {
-        if (ok) passed++;
+        if (ok) { passed++; if (VERBOSE) System.out.println("  ok: " + what); }
         else { failed++; System.out.println("  FAIL: " + what); }
     }
 
@@ -58,6 +60,7 @@ public final class WarmSelfTest {
         tickStore(tmp);
         ringWrap(tmp);
         ingest(tmp);
+        new HttpSecurityTest(WarmSelfTest::check).run(Files.createDirectories(tmp.resolve("http")));
         System.out.printf("WarmSelfTest: %d checks passed, %d failed%n", passed, failed);
         if (failed > 0) System.exit(1);
     }

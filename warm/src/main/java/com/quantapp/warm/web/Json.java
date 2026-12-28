@@ -99,7 +99,7 @@ public final class Json {
 
     private static final class Parser {
         private final String s;
-        private int i;
+        private int i, depth;
 
         Parser(String s) { this.s = s; }
 
@@ -114,7 +114,13 @@ public final class Json {
 
         private void ws() { while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++; }
 
+        /** Depth is bounded: request bodies are parsed before anyone has signed in. */
         private Object parse() {
+            if (++depth > 64) throw err("nested too deeply");
+            try { return parseValue(); } finally { depth--; }
+        }
+
+        private Object parseValue() {
             ws();
             if (i >= s.length()) throw err("unexpected end");
             char c = s.charAt(i);

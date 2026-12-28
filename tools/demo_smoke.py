@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Checks a running demo through the console's REST API (read-only requests).
+"""Checks a running demo through the console's REST API (read-only requests after signing in).
 
     python3 tools/demo_smoke.py --port 8080 --symbols ZSIDX,ZSBNK   [--timeout 60]
     python3 tools/demo_smoke.py --port 8080 --health                exit 0 once the engine is connected
 
+Signs in as QA_DEMO_USER with the password in QA_DEMO_PASSWORD (tools/demo.sh makes both up on each start).
 Passes when the console page loads and every symbol has quoted and been filled, the warm path's positions match the
 engine's with no reconciliation break, no kill switch is tripped, and the audit log verifies.
 """
 import argparse
+import http.cookiejar
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -20,12 +23,18 @@ ap.add_argument("--timeout", type=float, default=60)
 ap.add_argument("--health", action="store_true")
 args = ap.parse_args()
 # Local requests must not go through an HTTP proxy the environment may define.
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
 def get(path):
     with opener.open(f"http://127.0.0.1:{args.port}{path}", timeout=5) as r:
         return r.read().decode()
+
+
+def sign_in():
+    body = json.dumps({"user": os.environ["QA_DEMO_USER"], "password": os.environ["QA_DEMO_PASSWORD"]}).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{args.port}/api/login", data=body, headers={"Content-Type": "application/json"})
+    opener.open(req, timeout=10).read()
 
 
 def state():
@@ -34,11 +43,13 @@ def state():
 
 if args.health:
     try:
+        sign_in()
         s = state()
         sys.exit(0 if s.get("engine", {}).get("connected") and s.get("symbols") else 1)
     except (OSError, ValueError):
         sys.exit(1)
 
+sign_in()
 want = set(args.symbols.split(","))
 quoted, filled = set(), set()
 agreed = False

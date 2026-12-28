@@ -48,7 +48,13 @@ $DATE,10:00,America/New_York,ALL,MACRO,2,1,3,Synthetic macro release (invented f
 CSV
 
 echo "3/3 starting engine and warm path"
-rm -f "$RUN"/*.ring
+rm -f "$RUN"/*.ring "$RUN/users.json"
+# Two throwaway accounts, new random passwords on every start: raising a limit needs a second person.
+newpass() { python3 -c "import secrets; print(secrets.token_urlsafe(15))"; }
+export QA_DEMO_USER=trader1
+QA_DEMO_PASSWORD=$(newpass); PASS2=$(newpass); export QA_DEMO_PASSWORD
+adduser() { java -cp warm/out/quant-warm.jar com.quantapp.warm.auth.UserAdmin add "$1" --role "$2" --users "$RUN/users.json" --password-stdin >/dev/null 2>"$RUN/users.log"; }
+{ echo "$QA_DEMO_PASSWORD" | adduser trader1 trader && echo "$PASS2" | adduser approver1 approver; } || { cat "$RUN/users.log" >&2; die "could not create the demo accounts"; }
 E='' W=''
 cleanup() {
   trap - EXIT INT TERM
@@ -61,7 +67,7 @@ trap 'echo; echo "stopping"; exit 0' INT TERM
 build-demo/mm_engine --root "$DATA" --symbols "$SYMS" --run-dir "$RUN" --new-session 1 --speed "$SPEED" --start-at "$START" >"$RUN/engine.log" 2>&1 &
 E=$!
 java -jar warm/out/quant-warm.jar --run-dir "$RUN" --port "$PORT" --console warm/console-dist --session-date "$DATE" \
-  --instruments "$DATA/instruments.csv" --replay-events "$RUN/replay_events.csv" --ingest replay-only \
+  --instruments "$DATA/instruments.csv" --replay-events "$RUN/replay_events.csv" --ingest replay-only --users "$RUN/users.json" --sessions-dir "$RUN/sessions" \
   --tickstore-dir "$RUN/tickstore" --events-dir "$RUN/events" >"$RUN/warm.log" 2>&1 &
 W=$!
 echo "$E $W" >"$RUN/pids"
@@ -81,6 +87,7 @@ if [ "$SMOKE" = 1 ]; then
 fi
 echo
 echo "Console:  http://localhost:$PORT     (Ctrl+C to stop; logs in $RUN/)"
+echo "Sign in:  trader1 / $QA_DEMO_PASSWORD     or     approver1 / $PASS2     (valid for this run only)"
 echo "The market is synthetic. PnL here says nothing about real profitability."
 while alive; do sleep 1 & wait $! || true; done
 logs >&2
