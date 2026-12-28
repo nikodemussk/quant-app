@@ -8,9 +8,11 @@
 // File layout (all offsets in bytes, little-endian):
 //     0  magic   "QARING01"
 //     8  capacity of the data area (power of two)
+//    64  generation: the engine adds one each time it creates or re-attaches to the ring, so the other side
+//        notices a restarted engine without the file being replaced under its mapping
 //   128  head    consumer position (bytes consumed, ever-increasing)
 //   256  tail    producer position (bytes published, ever-increasing)
-//   384  producer heartbeat: wall-clock ns of the last publish (liveness, read by the other side)
+//   384  producer heartbeat: wall-clock ns of the last publish, or of the last liveness stamp (beat)
 //   512  data    records: [length u32 incl. this 8-byte header, 8-aligned][type u32][payload]
 // A record never wraps: if it does not fit before the end, a Padding record fills the rest.
 #pragma once
@@ -18,6 +20,8 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 
@@ -104,6 +108,20 @@ public:
         }
     }
 
+    // The engine's way in: continue on the ring a previous engine left behind if it is sound (the other process
+    // may still have it mapped, so it must not be truncated), otherwise make a new one.
+    static bool reusable(const std::string& path, std::size_t capacity) {
+        std::error_code ec;
+        if (std::filesystem::file_size(path, ec) != kHeader + capacity || ec) return false;
+        std::ifstream in(path, std::ios::binary);
+        std::uint64_t h[kHeader / 8]{};
+        if (!in.read(reinterpret_cast<char*>(h), sizeof h)) return false;
+        const std::uint64_t head = h[128 / 8], tail = h[256 / 8];
+        return h[0] == kMagic && h[1] == capacity && head <= tail && tail - head <= capacity && (tail & 7) == 0 && (head & 7) == 0;
+    }
+    [[nodiscard]] std::uint64_t generation() const noexcept { return at(64).load(std::memory_order_acquire); }
+    void bump_generation() noexcept { at(64).fetch_add(1, std::memory_order_acq_rel); }
+
     // Producer: returns false when the consumer is too far behind (the record is dropped, never blocks).
     bool try_write(std::uint32_t type, const void* payload, std::size_t len, std::int64_t wall_ns = 0) noexcept {
         const std::size_t need = align8(kRecordHeader + len);
@@ -148,6 +166,9 @@ public:
 
     [[nodiscard]] std::uint64_t dropped() const noexcept { return dropped_; }
     [[nodiscard]] std::int64_t producer_heartbeat() const noexcept { return static_cast<std::int64_t>(heartbeat_ref().load(std::memory_order_relaxed)); }
+
+    // Liveness without a record.
+    void beat(std::int64_t v) noexcept { heartbeat_ref().store(static_cast<std::uint64_t>(v), std::memory_order_relaxed); }
 
 private:
     static constexpr std::size_t align8(std::size_t n) noexcept { return (n + 7) & ~std::size_t{7}; }

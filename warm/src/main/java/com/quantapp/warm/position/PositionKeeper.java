@@ -52,6 +52,9 @@ public final class PositionKeeper {
         b.fills++;
     }
 
+    /** The engine is about to resend every fill of the session. */
+    public void reset() { books.clear(); }
+
     /** Returns a break if the engine disagrees; the caller raises it. */
     public Optional<Break> reconcile(Snapshot s) {
         Book b = books.computeIfAbsent(s.symId(), k -> new Book());

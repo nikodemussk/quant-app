@@ -21,7 +21,7 @@ public final class MappedRing implements AutoCloseable {
     public static final int RECORD_HEADER = 8;
     static final long MAGIC = 0x31304752494E4151L; // "QARING01"
     private static final VarHandle LONGS = MethodHandles.byteBufferViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
-    private static final int HEAD = 128, TAIL = 256, BEAT = 384;
+    private static final int GENERATION = 64, HEAD = 128, TAIL = 256, BEAT = 384;
 
     /** Receives one record; the payload buffer is only valid during the call. */
     @FunctionalInterface
@@ -121,6 +121,15 @@ public final class MappedRing implements AutoCloseable {
 
     /** Wall-clock ns of the producer's last write (0 if never). */
     public long producerHeartbeatNs() { return (long) LONGS.getOpaque(buf, BEAT); }
+
+    /** Producer side: "my loop is running", without a record. The engine pulls its quotes when this stops moving. */
+    public void beat() { LONGS.setOpaque(buf, BEAT, System.currentTimeMillis() * 1_000_000L); }
+
+    /** Rises by one each time an engine attaches to the ring. */
+    public long generation() { return (long) LONGS.getAcquire(buf, GENERATION); }
+
+    /** Consumer side: drop everything published so far (it was meant for a previous process). */
+    public void skipBacklog() { LONGS.setRelease(buf, HEAD, (long) LONGS.getAcquire(buf, TAIL)); }
 
     public long dropped() { return dropped; }
 

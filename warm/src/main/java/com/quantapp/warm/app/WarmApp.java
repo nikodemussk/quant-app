@@ -124,8 +124,12 @@ public final class WarmApp implements AutoCloseable {
 
     // ---- event loop ---------------------------------------------------------------------------------
     public void run() {
-        long lastPublish = 0, lastFlush = 0;
+        long lastPublish = 0, lastFlush = 0, engineGeneration = -1;
+        telemetry.skipBacklog();  // meant for a previous warm path; the engine resends its state after CMD_HELLO
         while (running) {
+            control.beat();  // the engine's watchdog: this loop is alive
+            long g = control.generation();
+            if (g != engineGeneration && control.write(Wire.CMD_HELLO, Wire.simple(0))) engineGeneration = g;
             int n = telemetry.read(this::onRecord, 4096);
             telemetryRecords += n;
             FutureTask<?> t;
@@ -181,7 +185,7 @@ public final class WarmApp implements AutoCloseable {
             case Wire.FILL -> {
                 Fill f = Wire.fill(b);
                 positions.onFill(f);
-                tickStore.fill(sym(f.symId()), epochNs(f.ts()), f.buy(), f.taker(), f.price() / Model.PRICE_SCALE, f.qty(), f.positionAfter());
+                if (!Wire.resent(b)) tickStore.fill(sym(f.symId()), epochNs(f.ts()), f.buy(), f.taker(), f.price() / Model.PRICE_SCALE, f.qty(), f.positionAfter());
                 push(fills, 200, Map.of("ts", clock(f.ts()), "symbol", sym(f.symId()), "side", f.buy() ? "buy" : "sell",
                         "liquidity", f.taker() ? "take" : "make", "price", f.price() / Model.PRICE_SCALE, "qty", f.qty(),
                         "position", f.positionAfter()));
@@ -191,6 +195,7 @@ public final class WarmApp implements AutoCloseable {
                 addEvent(e.ts(), sym(e.symId()), e.kind() == null ? "event" : e.kind().name().toLowerCase(), e.describe());
                 tickStore.event(sym(e.symId()), epochNs(e.ts()), e.kind() == null ? "event" : e.kind().name().toLowerCase(), e.describe());
             }
+            case Wire.RESYNC -> { positions.reset(); fills.clear(); }
             case Wire.HEARTBEAT -> heartbeat = Wire.heartbeat(b);
             case Wire.COMMAND_ACK -> {
                 CommandAck a = Wire.ack(b);

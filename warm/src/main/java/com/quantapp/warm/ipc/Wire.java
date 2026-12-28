@@ -10,9 +10,9 @@ import java.nio.charset.StandardCharsets;
 public final class Wire {
     private Wire() {}
 
-    public static final int SYMBOL_INFO = 1, SNAPSHOT = 2, FILL = 3, EVENT = 4, PARAMS = 5, HEARTBEAT = 6, COMMAND_ACK = 7;
+    public static final int SYMBOL_INFO = 1, SNAPSHOT = 2, FILL = 3, EVENT = 4, PARAMS = 5, HEARTBEAT = 6, COMMAND_ACK = 7, RESYNC = 8;
     public static final int CMD_ENABLE = 101, CMD_KILL = 102, CMD_REARM = 103, CMD_SET_PARAMS = 104, CMD_FLATTEN = 105,
-            CMD_SET_SPEED = 106, CMD_SET_OVERLAY = 107;
+            CMD_SET_SPEED = 106, CMD_SET_OVERLAY = 107, CMD_HELLO = 108;
     public static final int ALL_SYMBOLS = 0xFFFF;
     public static final int PARAMS_BLOCK_SIZE = 128;
 
@@ -33,6 +33,9 @@ public final class Wire {
     public static Fill fill(ByteBuffer b) {
         return new Fill(b.getLong(0), Short.toUnsignedInt(b.getShort(8)), b.get(10) == 0, b.get(11) != 0, b.getLong(24), b.getLong(32), b.getLong(40));
     }
+
+    /** A fill sent again after a resync: positions are rebuilt from it, stores already have it. */
+    public static boolean resent(ByteBuffer fill) { return fill.getInt(12) != 0; }
 
     public static EngineEvent event(ByteBuffer b) {
         return new EngineEvent(b.getLong(0), Short.toUnsignedInt(b.getShort(8)), JournalKind.of(Byte.toUnsignedInt(b.get(10))),
