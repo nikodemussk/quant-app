@@ -1,23 +1,42 @@
-import { useEffect, useMemo, useState } from 'react'
-import { AuditEntry, PARAM_INFO, Params, State, SymbolRow, int, post, px, usd } from './api'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AuditEntry, PARAM_INFO, Params, Session, SIGNED_OUT, State, SymbolRow, User, get, int, post, px, safeUrl, usd } from './api'
+import { Explorer } from './Explorer'
+import { Login } from './Login'
+import { Replay } from './Replay'
+import { Alerts, Report } from './Report'
 
-type Tab = 'desk' | 'news' | 'params' | 'approvals' | 'audit' | 'log'
+const TABS = ['desk', 'news', 'params', 'approvals', 'alerts', 'report', 'replay', 'backtests', 'audit', 'log'] as const
+type Tab = (typeof TABS)[number]
 
 function useStream(): { state: State | null; live: boolean } {
   const [state, setState] = useState<State | null>(null)
   const [live, setLive] = useState(false)
   useEffect(() => {
-    const es = new EventSource('/api/stream')
-    es.onmessage = (m) => { setState(JSON.parse(m.data)); setLive(true) }
-    es.onerror = () => setLive(false)
-    return () => es.close()
+    let es: EventSource | null = null
+    let timer = 0
+    let over = false
+    const out = () => window.dispatchEvent(new Event(SIGNED_OUT))
+    const open = () => {
+      es = new EventSource('/api/stream')
+      es.onmessage = (m) => { setState(JSON.parse(m.data)); setLive(true) }
+      es.addEventListener('signedout', out)
+      es.onerror = () => {
+        // The browser cannot tell a lost server from a refused session, so ask; then try again ourselves.
+        setLive(false)
+        es?.close()
+        window.clearTimeout(timer)
+        timer = window.setTimeout(async () => {
+          const s = await get<Session>('/api/session').catch(() => null)
+          if (over) return
+          if (s && !s.authenticated) out()
+          else open()
+        }, 1500)
+      }
+    }
+    open()
+    return () => { over = true; window.clearTimeout(timer); es?.close() }
   }, [])
   return { state, live }
-}
-
-function useOperator(): [string, (s: string) => void] {
-  const [op, setOp] = useState(() => localStorage.getItem('qa.operator') ?? '')
-  return [op, (s: string) => { setOp(s); localStorage.setItem('qa.operator', s) }]
 }
 
 function status(s: SymbolRow): { label: string; cls: string } {
@@ -33,18 +52,67 @@ function status(s: SymbolRow): { label: string; cls: string } {
 }
 
 export default function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [notice, setNotice] = useState('')
+  const [down, setDown] = useState(false)
+  const check = useCallback(() => get<Session>('/api/session').then((s) => { setSession(s); setDown(false) }).catch(() => setDown(true)), [])
+  useEffect(() => {
+    check()
+    const out = () => {
+      setSession((s) => {
+        if (s?.authenticated) setNotice('You were signed out. Sign in again to continue.')
+        return { authenticated: false, setupRequired: false }
+      })
+    }
+    window.addEventListener(SIGNED_OUT, out)
+    return () => window.removeEventListener(SIGNED_OUT, out)
+  }, [check])
+  useEffect(() => {
+    if (!down && !(session && !session.authenticated && session.setupRequired)) return
+    const t = window.setInterval(check, 3000)
+    return () => window.clearInterval(t)
+  }, [down, session, check])
+
+  if (session?.authenticated)
+    return <Console user={session} refresh={check} signOut={async () => {
+      await post('/api/logout', {}).catch(() => {})
+      setNotice('')
+      setSession({ authenticated: false, setupRequired: false })
+    }} />
+  if (!session) return <div className="login"><p className="muted">{down ? 'The warm path is not answering. Retrying…' : 'Loading…'}</p></div>
+  return <Login setupRequired={session.setupRequired} notice={notice} onSignedIn={(s) => { setNotice(''); setSession(s) }} />
+}
+
+function SessionExpiry({ user, refresh }: { user: User; refresh: () => void }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => { setNow(Date.now()); refresh() }, 60_000)
+    return () => window.clearInterval(t)
+  }, [refresh])
+  const min = Math.ceil((user.expiresMs - now) / 60_000)
+  if (min > 10) return null
+  return (
+    <div className="banner warn">
+      Your session ends in {Math.max(0, min)} min, and with it your controls, the kill switch included.{' '}
+      <button onClick={() => get('/api/state').then(refresh).catch(() => {})}>Stay signed in</button>{' '}
+      <span className="small">(after 12 hours you must sign in again)</span>
+    </div>
+  )
+}
+
+function Console({ user, refresh, signOut }: { user: User; refresh: () => void; signOut: () => void }) {
   const { state, live } = useStream()
-  const [operator, setOperator] = useOperator()
   const [tab, setTab] = useState<Tab>('desk')
   const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null)
 
-  const act = async (path: string, body: object, done?: string) => {
-    if (!operator.trim()) { setToast({ text: 'Enter your operator name first (top right).', bad: true }); return }
+  const act: Act = async (path, body, done) => {
     try {
-      await post(path, { operator: operator.trim(), ...body })
+      await post(path, body)
       if (done) setToast({ text: done, bad: false })
+      return true
     } catch (e) {
       setToast({ text: (e as Error).message, bad: true })
+      return false
     }
   }
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t) } }, [toast])
@@ -52,6 +120,11 @@ export default function App() {
   const killed = state?.engine.killed ?? false
   const firmPnl = state?.risk.status.pnlUsd ?? 0
   const openProposals = state?.proposals.filter((p) => p.status === 'PENDING_APPROVAL').length ?? 0
+  const count = (n: number | undefined) => (n ? ` (${n})` : '')
+  const label: Record<Tab, string> = {
+    desk: 'Desk', news: 'News & events' + count(state?.info.windows.length), params: 'Parameters', approvals: 'Approvals' + count(openProposals),
+    alerts: 'Alerts' + count(state?.alerts.recent.length), report: 'Report', replay: 'Session replay', backtests: 'Backtests', audit: 'Audit', log: 'Events',
+  }
 
   return (
     <div className="app">
@@ -59,77 +132,82 @@ export default function App() {
         <div className="brand">
           <strong>Quant App</strong> <span className="muted">market maker console</span>
         </div>
-        <EngineStatus state={state} live={live} onSpeed={(v) => act('/api/speed', { speed: v })} />
+        <EngineStatus state={state} live={live} canTrade={user.canTrade} onSpeed={(v) => act('/api/speed', { speed: v })} />
         <div className={`pnl ${firmPnl < 0 ? 'neg' : 'pos'}`}>
           <span className="muted small">Firm PnL</span> {usd(firmPnl)}
         </div>
-        <label className="operator">
-          <span className="muted small">Operator</span>
-          <input value={operator} onChange={(e) => setOperator(e.target.value)} placeholder="your name" maxLength={32} />
-        </label>
-        {killed ? (
-          <button className="rearm" onClick={() => {
-            const reason = prompt('Re-arm the kill switch. What did you check, and why is it safe?')
-            if (reason) act('/api/rearm', { reason }, 'Kill switch re-armed')
-          }}>Re-arm</button>
-        ) : (
-          <button className="kill" onClick={() => act('/api/kill', { reason: 'operator kill from console' }, 'Kill switch tripped')}>
-            KILL
-          </button>
-        )}
+        <div className="who">
+          <span><strong data-testid="user">{user.user}</strong> <span className="badge">{user.role}</span></span>
+          <button className="link" onClick={signOut}>Sign out</button>
+        </div>
+        <div className="stop">
+          {killed && (
+            <button className="rearm" disabled={!user.canTrade} title={user.canTrade ? '' : 'A viewer cannot re-arm'} onClick={() => {
+              const reason = prompt('Re-arm the kill switch. What did you check, and why is it safe?')
+              if (reason?.trim()) act('/api/rearm', { reason }, 'Kill switch re-armed')
+            }}>Re-arm</button>
+          )}
+          <button className="kill" onClick={() => act('/api/kill', { reason: 'operator kill from console' }, 'Kill switch tripped')}>KILL</button>
+        </div>
       </header>
 
+      <SessionExpiry user={user} refresh={refresh} />
+      {!live && state && <div className="banner warn">Lost the connection to the warm path: what you see is old. Reconnecting…</div>}
       {killed && <div className="banner bad">Kill switch tripped: every quote pulled, nothing will be sent until a person re-arms it.</div>}
       {state?.risk.status.breach && <div className="banner warn">Aggregate risk: {state.risk.status.breach}</div>}
       {state && !state.engine.connected && <div className="banner warn">Engine not responding: start mm_engine (see README).</div>}
 
-      <nav>
-        {(['desk', 'news', 'params', 'approvals', 'audit', 'log'] as Tab[]).map((t) => (
-          <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-            {{ desk: 'Desk', news: `News & events${state?.info.windows.length ? ` (${state.info.windows.length})` : ''}`, params: 'Parameters', approvals: `Approvals${openProposals ? ` (${openProposals})` : ''}`, audit: 'Audit', log: 'Events' }[t]}
-          </button>
+      <nav aria-label="Sections">
+        {TABS.map((t) => (
+          <button key={t} className={tab === t ? 'on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => setTab(t)}>{label[t]}</button>
         ))}
       </nav>
 
       <main>
-        {!state ? <p className="muted">Connecting to the warm path…</p>
-          : tab === 'desk' ? <Desk state={state} act={act} />
-          : tab === 'news' ? <News state={state} act={act} />
-          : tab === 'params' ? <ParamsTab state={state} act={act} />
-          : tab === 'approvals' ? <Approvals state={state} operator={operator} act={act} />
+        {tab === 'backtests' ? <Explorer />
+          : tab === 'replay' ? <Replay liveId={state?.session.id ?? null} />
           : tab === 'audit' ? <Audit />
+          : !state ? <p className="muted">Connecting to the warm path…</p>
+          : tab === 'desk' ? <Desk state={state} act={act} canTrade={user.canTrade} />
+          : tab === 'news' ? <News state={state} act={act} canTrade={user.canTrade} />
+          : tab === 'params' ? <ParamsTab state={state} act={act} canTrade={user.canTrade} />
+          : tab === 'approvals' ? <Approvals state={state} user={user} act={act} />
+          : tab === 'alerts' ? <Alerts alerts={state.alerts} />
+          : tab === 'report' ? <Report />
           : <Log state={state} />}
       </main>
 
-      {toast && <div className={`toast ${toast.bad ? 'bad' : ''}`} onClick={() => setToast(null)}>{toast.text}</div>}
+      {toast && <div role="status" className={`toast ${toast.bad ? 'bad' : ''}`} onClick={() => setToast(null)}>{toast.text}</div>}
     </div>
   )
 }
 
-function EngineStatus({ state, live, onSpeed }: { state: State | null; live: boolean; onSpeed: (v: number) => void }) {
+function EngineStatus({ state, live, canTrade, onSpeed }: { state: State | null; live: boolean; canTrade: boolean; onSpeed: (v: number) => void }) {
   const e = state?.engine
+  const speeds = [1, 10, 60, 300, 1000, 0]
+  if (e?.speed !== undefined && !speeds.includes(e.speed)) speeds.unshift(e.speed)
   return (
     <div className="engine">
       <span className={`dot ${live && e?.connected ? 'good' : 'bad'}`} />
       <span className="mono">{e?.clock ?? '--:--:--'}</span>
       <span className="muted small">ET (replay)</span>
       <div className="progress"><div style={{ width: `${Math.round((e?.progress ?? 0) * 100)}%` }} /></div>
-      <select value={e?.speed ?? 60} onChange={(ev) => onSpeed(Number(ev.target.value))} title="Replay speed">
-        {[1, 10, 60, 300, 1000, 0].map((v) => <option key={v} value={v}>{v === 0 ? 'max' : `${v}×`}</option>)}
+      <select value={e?.speed ?? 60} onChange={(ev) => onSpeed(Number(ev.target.value))} title="Replay speed" aria-label="Replay speed" disabled={!canTrade}>
+        {speeds.map((v) => <option key={v} value={v}>{v === 0 ? 'max' : `${v}×`}</option>)}
       </select>
       {e?.done && <span className="muted small">day complete</span>}
     </div>
   )
 }
 
-type Act = (path: string, body: object, done?: string) => Promise<void>
+type Act = (path: string, body: object, done?: string) => Promise<boolean>
 
-function Desk({ state, act }: { state: State; act: Act }) {
+function Desk({ state, act, canTrade }: { state: State; act: Act; canTrade: boolean }) {
   const r = state.risk
   const bar = (v: number, lim: number) => <div className="bar"><div className={v > lim ? 'over' : v > 0.8 * lim ? 'near' : ''} style={{ width: `${Math.min(100, (100 * Math.abs(v)) / lim)}%` }} /></div>
   return (
     <>
-      <table className="desk">
+      <div className="scroll"><table className="desk">
         <thead>
           <tr>
             <th>Symbol</th><th>State</th><th className="r">Bid</th><th className="r">Ask</th><th className="r">Our bid</th><th className="r">Our ask</th>
@@ -155,19 +233,19 @@ function Desk({ state, act }: { state: State; act: Act }) {
                 <td className="r mono">{int(s.makerShares)}</td>
                 <td className="r mono">{int(s.ordersSent)} / {int(s.cancels)}</td>
                 <td className="r mono">{int(s.riskRejects)}</td>
-                <td className="actions">
+                <td className="actions">{canTrade && <>
                   <button onClick={() => act('/api/enable', { symbol: s.symbol, on: !s.operatorOn }, `${s.symbol} ${s.operatorOn ? 'off' : 'on'}`)}>
                     {s.operatorOn ? 'Turn off' : 'Turn on'}
                   </button>
                   <button onClick={() => confirm(`Flatten ${s.symbol}? Quoting stops and the position is crossed out.`) && act('/api/flatten', { symbol: s.symbol }, `${s.symbol} flattening`)}>
                     Flatten
-                  </button>
+                  </button></>}
                 </td>
               </tr>
             )
           })}
         </tbody>
-      </table>
+      </table></div>
 
       <div className="grid">
         <section>
@@ -210,7 +288,7 @@ function Desk({ state, act }: { state: State; act: Act }) {
   )
 }
 
-function News({ state, act }: { state: State; act: Act }) {
+function News({ state, act, canTrade }: { state: State; act: Act; canTrade: boolean }) {
   const i = state.info
   const [sym, setSym] = useState('ALL')
   const t = (ms: number) => (ms ? new Date(ms).toISOString().slice(11, 19) : '–')
@@ -233,14 +311,14 @@ function News({ state, act }: { state: State; act: Act }) {
               ))}
             </tbody></table>
           )}
-          <div className="row" style={{ marginTop: 12 }}>
-            <select value={sym} onChange={(e) => setSym(e.target.value)}>
+          {canTrade && <div className="row" style={{ marginTop: 12 }}>
+            <select aria-label="Symbol" value={sym} onChange={(e) => setSym(e.target.value)}>
               <option>ALL</option>{state.symbols.map((s) => <option key={s.id}>{s.symbol}</option>)}
             </select>
             <button onClick={() => act('/api/overlay', { symbol: sym, level: 2, reason: 'set by hand' }, `${sym} paused`)}>Pause</button>
             <button onClick={() => act('/api/overlay', { symbol: sym, level: 1, reason: 'set by hand' }, `${sym} on caution`)}>Caution</button>
             <button onClick={() => act('/api/overlay', { symbol: sym, level: 0, reason: 'cleared by hand' }, `${sym} back to normal`)}>Clear</button>
-          </div>
+          </div>}
         </section>
         <section>
           <h3>Sources</h3>
@@ -256,7 +334,7 @@ function News({ state, act }: { state: State; act: Act }) {
           </table>
         </section>
       </div>
-      <section style={{ marginTop: 16 }}>
+      <section className="scroll" style={{ marginTop: 16 }}>
         <h3>Events</h3>
         <table className="small">
           <thead><tr><th>Published (UTC)</th><th>Source</th><th>Kind</th><th>Symbol</th><th>Headline</th><th className="r">Tone</th><th>Acts</th></tr></thead>
@@ -264,7 +342,7 @@ function News({ state, act }: { state: State; act: Act }) {
             {i.events.map((e, k) => (
               <tr key={k}><td className="mono muted">{e.publishedMs ? new Date(e.publishedMs).toISOString().slice(0, 19).replace('T', ' ') : '–'}</td>
                 <td>{e.source}</td><td><span className={`kind ${e.material ? 'risk' : ''}`}>{e.kind.toLowerCase()}</span></td><td><strong>{e.symbol}</strong></td>
-                <td>{e.url ? <a href={e.url} target="_blank" rel="noreferrer">{e.headline}</a> : e.headline}</td>
+                <td>{safeUrl(e.url) ? <a href={safeUrl(e.url)!} target="_blank" rel="noopener noreferrer">{e.headline}</a> : e.headline}</td>
                 <td className={`r mono ${e.sentiment < 0 ? 'neg' : e.sentiment > 0 ? 'pos' : 'muted'}`}>{e.sentiment ? e.sentiment.toFixed(2) : '–'}</td>
                 <td>{e.acts ? 'yes' : <span className="muted">shown only</span>}</td></tr>
             ))}
@@ -275,7 +353,7 @@ function News({ state, act }: { state: State; act: Act }) {
   )
 }
 
-function ParamsTab({ state, act }: { state: State; act: Act }) {
+function ParamsTab({ state, act, canTrade }: { state: State; act: Act; canTrade: boolean }) {
   const [symbol, setSymbol] = useState(state.symbols[0]?.symbol ?? '')
   const row = state.symbols.find((s) => s.symbol === symbol) ?? state.symbols[0]
   const current = row?.params
@@ -294,7 +372,8 @@ function ParamsTab({ state, act }: { state: State; act: Act }) {
   const raises = current ? PARAM_INFO.filter((p) => p.limit && changes[p.name] !== undefined && changes[p.name] > current[p.name]) : []
   if (!current) return <p className="muted">The engine has not reported parameters yet.</p>
   return (
-    <section>
+    <section className="scroll">
+      {!canTrade && <p className="muted">Your role may look at parameters but not change them.</p>}
       <div className="row">
         <label>Symbol <select value={symbol} onChange={(e) => setSymbol(e.target.value)}>
           {state.symbols.map((s) => <option key={s.id}>{s.symbol}</option>)}
@@ -312,7 +391,7 @@ function ParamsTab({ state, act }: { state: State; act: Act }) {
               <tr key={p.name} className={changed ? 'changed' : ''}>
                 <td>{p.label}{p.limit && <span className="lock" title="Raising this needs a second person">🔒</span>}<div className="muted small">{p.help}</div></td>
                 <td className="r mono">{current[p.name].toLocaleString('en-US')}</td>
-                <td><input type="number" step={p.step} value={edits[p.name] ?? ''} placeholder={String(current[p.name])}
+                <td><input type="number" aria-label={p.label} disabled={!canTrade} step={p.step} value={edits[p.name] ?? ''} placeholder={String(current[p.name])}
                   onChange={(e) => setEdits({ ...edits, [p.name]: e.target.value })} /></td>
                 <td className="small">{up ? <span className="warn">needs approval</span> : changed ? <span className="muted">applies at once</span> : ''}</td>
               </tr>
@@ -322,24 +401,25 @@ function ParamsTab({ state, act }: { state: State; act: Act }) {
       </table>
       <div className="row">
         <input className="reason" placeholder="Reason (recorded in the audit log)" value={reason} onChange={(e) => setReason(e.target.value)} />
-        <button disabled={Object.keys(changes).length === 0} onClick={async () => {
-          await act('/api/params', { symbol, changes, reason }, raises.length ? 'Sent for approval by a second person' : 'Sent to the engine')
-          setEdits({}); setReason('')
+        <button disabled={!canTrade || Object.keys(changes).length === 0} onClick={async () => {
+          if (await act('/api/params', { symbol, changes, reason }, raises.length ? 'Sent for approval by a second person' : 'Sent to the engine')) {
+            setEdits({}); setReason('')
+          }
         }}>{raises.length ? 'Propose' : 'Apply'}</button>
       </div>
     </section>
   )
 }
 
-function Approvals({ state, operator, act }: { state: State; operator: string; act: Act }) {
+function Approvals({ state, user, act }: { state: State; user: User; act: Act }) {
   const diff = (a: Params, b: Params) => (Object.keys(b) as (keyof Params)[]).filter((k) => a[k] !== b[k]).map((k) => `${k} ${a[k]} → ${b[k]}`).join(', ')
   if (state.proposals.length === 0) return <p className="muted">No proposals. Raising a limit creates one; a second person approves it here.</p>
   return (
-    <table>
+    <div className="scroll"><table>
       <thead><tr><th>#</th><th>Symbol</th><th>Change</th><th>Proposed by</th><th>Reason</th><th>Status</th><th></th></tr></thead>
       <tbody>
         {state.proposals.map((p) => {
-          const own = p.proposer.toLowerCase() === operator.trim().toLowerCase()
+          const own = p.proposer === user.user
           return (
             <tr key={p.id}>
               <td>{p.id}</td><td>{p.symbol}</td><td className="small mono">{diff(p.before, p.after)}</td>
@@ -349,30 +429,33 @@ function Approvals({ state, operator, act }: { state: State; operator: string; a
                 {p.decidedBy && <div className="muted small">by {p.decidedBy}</div>}</td>
               <td className="actions">
                 {p.status === 'PENDING_APPROVAL' && <>
-                  <button disabled={own} title={own ? 'Four eyes: someone else must approve your proposal' : ''}
+                  <button disabled={own || !user.canApprove} title={own ? 'Four eyes: someone else must approve your proposal' : user.canApprove ? '' : 'Needs the approver role'}
                     onClick={() => act(`/api/proposals/${p.id}/approve`, {}, `Proposal ${p.id} approved`)}>Approve</button>
-                  <button onClick={() => act(`/api/proposals/${p.id}/decline`, { reason: prompt('Why decline?') ?? '' }, `Proposal ${p.id} declined`)}>Decline</button>
+                  <button disabled={!user.canApprove && !(own && user.canTrade)} onClick={() => {
+                    const reason = prompt(own ? 'Withdraw this proposal? Say why.' : 'Why decline?')
+                    if (reason !== null) act(`/api/proposals/${p.id}/decline`, { reason }, `Proposal ${p.id} declined`)
+                  }}>{own ? 'Withdraw' : 'Decline'}</button>
                 </>}
               </td>
             </tr>
           )
         })}
       </tbody>
-    </table>
+    </table></div>
   )
 }
 
 function Audit() {
   const [data, setData] = useState<{ intact: boolean; problem: string | null; file: string; entries: AuditEntry[] } | null>(null)
   useEffect(() => {
-    const load = () => fetch('/api/audit').then((r) => r.json()).then(setData).catch(() => {})
+    const load = () => get<NonNullable<typeof data>>('/api/audit').then(setData).catch(() => {})
     load()
     const t = setInterval(load, 2000)
     return () => clearInterval(t)
   }, [])
   if (!data) return <p className="muted">Loading…</p>
   return (
-    <section>
+    <section className="scroll">
       <p className={data.intact ? 'good' : 'bad'}>
         {data.intact ? '✓ Hash chain intact' : `✗ Audit log tampered: ${data.problem}`} <span className="muted small">{data.file}</span>
       </p>

@@ -1,6 +1,7 @@
 # Runs the whole desk on this PC: the C++ engine replaying a recorded day, the Java warm path, and the console.
 #   .\run_desk.ps1                                   # 30 Jan 2019, the 45 round-7 names, 60x from 09:25
 #   .\run_desk.ps1 -Day 20191230 -Speed 10 -StartAt 09:30
+# The console asks for an account; the script says how to create the first ones. That part is UNTESTED on Windows.
 # Needs JDK 21+ on the PATH (java -version). Ctrl+C stops everything.
 param(
   [string]$Day = "20190130",
@@ -37,6 +38,11 @@ $warm = Start-Process -PassThru -NoNewWindow -FilePath "java" -ArgumentList @(
 Start-Sleep -Seconds 2
 Start-Process "http://localhost:$Port"
 Write-Host "Console: http://localhost:$Port   (Ctrl+C to stop engine and warm path)"
+if (-not (Test-Path "data\auth\users.json")) {
+  Write-Host "No accounts yet. In another terminal, from this folder (it asks for a password; no restart needed):"
+  Write-Host "  java -cp bin\warm\quant-warm.jar com.quantapp.warm.auth.UserAdmin add NAME --role trader"
+  Write-Host "Add a second person with --role approver: raising a limit needs two people. --role viewer may only look and kill."
+}
 try { Wait-Process -Id $engine.Id } finally {
   foreach ($p in @($warm, $engine)) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
 }
