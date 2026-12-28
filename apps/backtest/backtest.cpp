@@ -4,7 +4,7 @@
 //   backtest --itch 07302019.NASDAQ_ITCH50.gz --symbols AAPL,MSFT [--subset-dir data/itch/subsets] [same options]
 //   gzip -dc DAY.gz | backtest --itch - --symbols AAPL,MSFT --subset-dir subsets --extract-only 1   (split a day fast)
 //            [--gamma 0.05] [--k 300] [--tau 30] [--qty 100] [--max-pos 1000] [--skew-ticks 3] [--rebate 0.0020] [--take-fee 0.0030]
-//            [--queue-hold 1 [--queue-hold-margin 0]] [--queue-max-loss 0.1] [--queue-adverse-ticks 0.5]
+//            [--queue-hold 1 [--queue-hold-margin 0]] [--queue-max-loss 0.1] [--queue-adverse-ticks 0.5] [--queue-max-behind 3]
 //            [--fee-mode off|sale|opening [--rebate-weight 1]] [--tape-rebates 0.0018,0.0018,0.0013 --tapes FILE]
 //
 // For every *_message_N.csv / *_orderbook_N.csv pair in --dir it writes <symbol>_summary.json,
@@ -328,6 +328,7 @@ int main(int argc, char** argv) {
     base.mm.quote.queue.gate = a.count("--queue-max-loss") > 0;
     base.mm.quote.queue.max_loss_ticks = std::stod(get("--queue-max-loss", "0"));
     base.mm.quote.queue.adverse_ticks = std::stod(get("--queue-adverse-ticks", "0.5"));
+    base.mm.quote.queue.max_behind_ticks = std::stoi(get("--queue-max-behind", "3"));
     const std::string fee_mode = get("--fee-mode", "off");
     if (fee_mode == "sale") base.mm.quote.fee_mode = FeeMode::AtSale;
     else if (fee_mode == "opening") base.mm.quote.fee_mode = FeeMode::Opening;

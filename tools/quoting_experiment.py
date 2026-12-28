@@ -114,6 +114,8 @@ def flags_for(c):
         f += f" --queue-adverse-ticks {c['adverse']}"
     if c.get("hold"):
         f += f" --queue-hold 1 --queue-hold-margin {c['margin']}"
+    if "behind" in c:
+        f += f" --queue-max-behind {c['behind']}"
     if c.get("gate") is not None:
         f += f" --queue-max-loss {c['gate']}"
     if c.get("fee"):
@@ -146,12 +148,17 @@ def main():
         t |= t2
         g = best(t, list(gates))
         chosen = {"hold": cfg[h], "fee": cfg[f], "both": cfg[h] | cfg[f], "hold_gate": gates[g]}
+        # Amendment 1: hold only at the touch.
+        touch = {f"touch_a{a}": {"hold": 1, "adverse": a, "margin": 0, "behind": 0} for a in (0.5, 0.75, 1.0, 1.5, 2.0)}
+        t |= evaluate({"base": ""} | {n: flags_for(c) for n, c in touch.items()}, TUNE, 0.95)
+        k = best(t, list(touch))
+        chosen |= {"touch": touch[k], "touch_fee": touch[k] | cfg[f]}
         show(t, 0.95, len(TUNE))
         print("chosen:", json.dumps(chosen))
         json.dump({"table": t, "chosen": chosen}, open(f"{args.work}/tune.json", "w"), indent=1)
         return
     chosen = json.load(open(f"{args.work}/tune.json"))["chosen"]
-    level = 1 - 0.05 / 8  # Bonferroni: four variants in two regimes
+    level = 1 - 0.05 / 12  # Bonferroni: six variants in two regimes
     out = {}
     for label, extra in (("primary", ""), ("impact60", " --impact-half-life-s 60"), ("lat500", " --latency-us 500 --report-latency-us 250")):
         t = evaluate({"base": extra} | {n: flags_for(c) + extra for n, c in chosen.items()}, HOLDOUT, level)

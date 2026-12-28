@@ -36,3 +36,12 @@ tested on recorded days.
 - **Queue estimate**: compared with the simulator's true position on ten held-out days per regime, at 5, 50 and 500 µs.
 
 Reproduce: `tools/quoting_experiment.py tune|holdout|queue --bin build --work results/quoting`.
+
+### Amendment 1 (after tuning, before any held-out seed was run)
+
+On the tuning seeds `hold` lost heavily in both regimes and the gate at 0 stopped quoting altogether. Reason: the value
+model gives an order at the back of a queue a negative value (it is filled only when the level clears), because it leaves
+out the option to cancel later. So it prefers staying *behind* a market that has moved away to rejoining the touch.
+Two variants are added, holding only while the order is still at the touch (`--queue-max-behind 0`): H5 `touch`
+(`adverse` 0.5, 0.75, 1, 1.5, 2 on the tuning seeds) and H6 `touch_fee` (H5 + H2, no further tuning). The original four are still
+tested as planned. Bonferroni now covers 6 variants x 2 regimes: 99.583% intervals.
