@@ -257,6 +257,11 @@ silence. An OUCH 4.2/SoupBinTCP client reconciles with the exchange after every 
 only and no flag enables real trading; the message layouts still need checking against the exchange's own documents.
 See `docs/CONNECTIVITY.md`.
 
+**FIX 5.0 SP2 order entry** (`adapters/fix/`): the market maker can trade over a FIXT.1.1 session with durable sequence
+numbers and order recovery after a disconnect or crash. Loopback only; reaching a venue needs a TLS terminator. Tested
+against a mock venue and QuickFIX, not certified by any venue. Try it with `fix_acceptor` and `fix_client`; see
+`docs/FIX.md`.
+
 ## Fill model and its limits
 
 Our order joins the back of its price level. Because ITCH carries order ids, the simulator knows exactly which

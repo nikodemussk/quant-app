@@ -17,4 +17,5 @@ run/
 # Local leftovers
 _sync*/
 *.tmp
+*.fixstore
 .env

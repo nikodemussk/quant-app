@@ -20,6 +20,8 @@ step "2/9 unit tests"
 ./build/domain_tests --gtest_brief=1
 ./build/engine_recovery_tests --gtest_brief=1
 ./build/connectivity_tests --gtest_brief=1
+./build/fix_tests --gtest_brief=1
+fixdir=$(mktemp -d); ./build/fix_trials "${FIX_TRIALS:-300}" 1 "$fixdir"; rm -rf "$fixdir"
 ./build/ouch_trials --trials "${OUCH_TRIALS:-300}"
 QA_BUILD=build python3 tests/tools_tests.py
 
@@ -28,10 +30,12 @@ python3 tools/check_domain_purity.py
 
 step "4/9 sanitizers (GCC ASan + UBSan): unit tests and fuzzing"
 CXX=${SAN_CXX:-g++} cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQA_SANITIZE=ON >/dev/null
-cmake --build build-asan -j "$JOBS" --target domain_tests engine_recovery_tests connectivity_tests itch_fuzz connectivity_fuzz
+cmake --build build-asan -j "$JOBS" --target domain_tests engine_recovery_tests connectivity_tests fix_tests itch_fuzz connectivity_fuzz fix_fuzz
 ./build-asan/domain_tests --gtest_brief=1
 ./build-asan/engine_recovery_tests --gtest_brief=1
 ./build-asan/connectivity_tests --gtest_brief=1
+./build-asan/fix_tests --gtest_brief=1
+./build-asan/fix_fuzz "${FIX_FUZZ_SECONDS:-15}"
 ./build-asan/connectivity_fuzz --iterations "${NET_FUZZ_ITERATIONS:-20000}"
 CORPUS=()
 [ -f "$DATA/QQQ_ITCH50.bin" ] && CORPUS=(--corpus "$DATA/QQQ_ITCH50.bin")
