@@ -44,15 +44,56 @@ export interface State {
     sources: { name: string; everySeconds: number; lastOkMs: number; polls: number; events: number; errors: number; lastError: string }[]
   }
   refDataWarnings: string[]
+  alerts: {
+    enabled: boolean; sinks: string[]; raised: number; suppressed: number; delivered: number; failed: number; dropped: number; lastError: string
+    recent: { wallMs: number; severity: string; kind: string; key: string; title: string; text: string }[]
+  }
+  session: { id: string | null; recording: boolean; problem: string | null; reportReady: boolean }
 }
+
+export type Session =
+  | { authenticated: false; setupRequired: boolean }
+  | { authenticated: true; user: string; role: string; canTrade: boolean; canApprove: boolean; expiresMs: number }
+export type User = Extract<Session, { authenticated: true }>
 
 export interface AuditEntry { seq: number; utc: string; operator: string; action: string; detail: string; outcome: string; hash: string }
 
+/** Fired when the server says nobody is signed in; App then shows the sign-in form. */
+export const SIGNED_OUT = 'qa:signed-out'
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly retryAfterS = 0) { super(message) }
+}
+
+async function call(path: string, init?: RequestInit): Promise<unknown> {
+  const r = await fetch(path, { credentials: 'same-origin', ...init })
+  const j = await r.json().catch(() => null)
+  if (r.ok && j !== null) return j
+  if (r.status === 401 && path !== '/api/login') window.dispatchEvent(new Event(SIGNED_OUT))
+  throw new ApiError((j as { error?: string } | null)?.error ?? `HTTP ${r.status}`, r.status, Number(r.headers.get('Retry-After') ?? 0))
+}
+
+export const get = <T,>(path: string, signal?: AbortSignal) => call(path, { signal }) as Promise<T>
+
 export async function post<T = unknown>(path: string, body: object): Promise<T> {
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  const j = await r.json()
-  if (!j.ok) throw new Error(j.error ?? `HTTP ${r.status}`)
-  return j.result as T
+  const j = await call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  return (j as { result: T }).result
+}
+
+/** Links in news feeds come from outside: only http(s) may become a link (never javascript: or data:). */
+export function safeUrl(url: string): string | null {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null
+  } catch {
+    return null
+  }
+}
+
+/** Milliseconds after midnight, New York, as HH:MM:SS. */
+export const hms = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((x) => String(x).padStart(2, '0')).join(':')
 }
 
 export const PARAM_INFO: { name: keyof Params; label: string; limit: boolean; step: number; help: string }[] = [
