@@ -31,8 +31,8 @@ for sp in ((1.3, 1.6), (3.5, 4.5)):
         GRID[f"select spread {sp[1]} markout {mo}"] = select(*sp, mo)
 
 # Frozen after tuning (see the document); the hold-out runs exactly these.
-FROZEN_SELECT = None
-FROZEN_HEDGE = None
+FROZEN_SELECT = select(3.5, 4.5, -99)
+FROZEN_HEDGE = hedge(200_000, 100_000)
 
 
 def frozen():
