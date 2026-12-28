@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <random>
 #include <string>
@@ -155,6 +156,9 @@ int main(int argc, char** argv) {
     const std::string out = argc > 1 ? argv[1] : "data/synthetic";
     const std::uint64_t seed = argc > 2 ? std::stoull(argv[2]) : 42;
     const double events_per_sec = argc > 3 ? std::stod(argv[3]) : 15.0;
+
+    std::error_code ec;
+    std::filesystem::create_directories(out, ec);  // a failure shows up as "cannot open" below
 
     Gen g(seed);
     const std::string stem = out + "/SYNTH_2012-06-21_34200000_57600000_";
