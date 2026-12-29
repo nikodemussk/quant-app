@@ -282,7 +282,9 @@ private:
             res.markout_10s = m10 / shares / 10'000.0;
             res.markout_60s = m60 / shares / 10'000.0;
         }
-        res.net_pnl_no_rebate_usd = res.gross_pnl_usd - static_cast<double>(taker_fee_shares * cfg_.mm.fees.taker_fee_e4) / 10'000.0;
+        // A maker fee that is a cost is no rebate, so it stays in (futures pay on every fill).
+        const std::int64_t maker_cost_e4 = std::max<std::int64_t>(0, cfg_.mm.fees.maker_fee_e4) * res.maker_shares;
+        res.net_pnl_no_rebate_usd = res.gross_pnl_usd - static_cast<double>(taker_fee_shares * cfg_.mm.fees.taker_fee_e4 + maker_cost_e4) / 10'000.0;
 
         double peak = -1e300;
         for (const auto& p : res.path) {

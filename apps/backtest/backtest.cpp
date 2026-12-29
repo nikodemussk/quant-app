@@ -27,6 +27,7 @@
 #include "adapters/inbound/itch/itch_events.hpp"
 #include "adapters/inbound/itch/recording.hpp"
 #include "application/portfolio_coordinator.hpp"
+#include "apps/backtest/fan.hpp"
 #include "apps/backtest/options.hpp"
 #include "apps/backtest/output.hpp"
 #include "apps/simulation/replay.hpp"
@@ -62,16 +63,6 @@ std::vector<DayFiles> find_days(const fs::path& dir) {
     for (auto& [_, d] : by_stem) if (!d.message.empty() && !d.orderbook.empty()) out.push_back(d);
     return out;
 }
-
-// Fans one symbol's events out to several sessions (one per latency setting).
-struct Fan {
-    std::vector<ReplaySession*> sessions;
-    void on_event(const MarketEvent& e) noexcept { for (auto* s : sessions) s->on_event(e); }
-    void on_level(Side sd, Price p, Qty q) noexcept { for (auto* s : sessions) s->on_level(sd, p, q); }
-    void on_level_delta(Side sd, Price p, Qty d) noexcept { for (auto* s : sessions) s->on_level_delta(sd, p, d); }
-    void on_message_end(Timestamp t) noexcept { for (auto* s : sessions) s->on_message_end(t); }
-    void on_cross(const AuctionCross& c) noexcept { for (auto* s : sessions) s->on_cross(c); }
-};
 
 // One pass over a full-day ITCH file drives every (symbol, latency) session at once.
 int run_itch(const std::string& path, const std::vector<std::string>& symbols, const std::vector<double>& lats,

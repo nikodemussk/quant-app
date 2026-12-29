@@ -37,6 +37,9 @@ class Args {
 public:
     Args(int argc, char** argv) { for (int i = 1; i + 1 < argc; i += 2) values_[argv[i]] = argv[i + 1]; }
 
+    // Other defaults than the equity ones below, for options that were not given (futures: apps/futures_backtest/).
+    void assume(const std::map<std::string, std::string>& defaults) { values_.insert(defaults.begin(), defaults.end()); }
+
     [[nodiscard]] bool given(const char* name) const { return values_.count(name) > 0; }
     [[nodiscard]] std::string text(const char* name, const char* otherwise) const {
         const auto it = values_.find(name);
