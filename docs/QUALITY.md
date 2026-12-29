@@ -38,7 +38,7 @@ and tested once on **January 2015 to October 2026**. Two tries, so 97.5% interva
 
 **Costs.** The library has none. Assumed: 0.10% per dollar bought or sold (mostly large companies), on the replaced share plus 10% a year of upkeep, each way; 0.50% a year to
 borrow the short leg. The replaced shares are our assumption, not published numbers. As a check, [Novy-Marx and Velikov (2016)](https://www.nber.org/papers/w20721) put the costs
-of yearly rebalanced rules at "often less than 10 bp per month"; the result is also shown at 1.2% a year, and with the cost per dollar at which nothing is left.
+of yearly rebalanced rules at "often less than 10 bp per month" (seen as quoted by a web search); the result is also shown at 1.2% a year, and with the cost per dollar at which nothing is left.
 
 **Also shown, no verdict.** The other candidates; market beta and what is left after it; worst fall; every candidate's training result with an interval for 14 tries.
 
@@ -68,7 +68,7 @@ bankruptcy 8-K; a merger vote, tender offer or change of control; or neither.
 | left within the year, reason unclear | -30% | -50% if held long | +50% if held short | dropped |
 | left after the year, or float not reported | average of all | same | same | same |
 
-Takeover premiums averaged about [40% in the US](https://www.nber.org/papers/w4863) in the studies found; less is assumed because some of it comes before formation. For failures,
+Takeover premiums averaged about 40% in the US according to Agrawal, Varma and West (2017), seen only as quoted by a web search; less is assumed because a deal may be known before formation. For failures,
 [Shumway and Warther (1999)](https://ideas.repec.org/a/bla/jfinan/v54y1999i6p2361-2379.html) use -55% for the last step alone.
 
 **Five rules**, each equal-weight, best fifth and worst fifth of the companies that have the score:
@@ -94,7 +94,7 @@ results. The verdict uses the central assumption; "supported" also needs the mea
 3. Price changes against the average price companies paid for their own shares in the two second quarters (reported by some 40 to 90 companies a year, an independent
    number): correlation above 0.7. An average over a quarter is not a June price, so it cannot be perfect.
 
-**Limits known in advance.** Fourteen years are few: if the yearly results swing by 10 points, only a true edge of about 13 points a year would probably be found. So "not settled"
+**Limits known in advance.** Fourteen years are few: if the yearly results swing by 10 points, only a true edge of about 11 points a year would probably be found. So "not settled"
 is the likely outcome. The float changes when insiders sell, which adds noise. `frames` returns the latest report, so a corrected number replaces the original (measured on a sample
 with `restated`). Industry codes are today's. These years are after most of the papers, but whoever writes this knows broadly how they went.
 

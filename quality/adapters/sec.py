@@ -8,6 +8,7 @@ from ..domain.ranking import Accounts
 from .web import cached
 
 FRAME = "https://data.sec.gov/api/xbrl/frames/{taxonomy}/{tag}/{unit}/{period}.json"
+CONCEPT = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us-gaap/{tag}.json"
 SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 TELLING = ("1.03", "2.01", "3.01", "5.01")                  # 8-K items: bankruptcy, a completed deal, delisting, change of control
 
@@ -50,6 +51,23 @@ def shorten(body):
     kept["oldest"] = min(recent.get("filingDate", []), default="")
     kept["filings"] = [r for r in rows if wanted(r[0], r[4] or "")]
     return json.dumps(kept).encode()
+
+
+def parse_first_reports(body):
+    """{calendar year: value filed first in a 10-K}, for whole years (or their last day) that end with the calendar year."""
+    first = {}
+    for row in json.loads(body).get("units", {}).get("USD", []):
+        try:
+            end, filed, value = dt.date.fromisoformat(row["end"]), str(row["filed"]), float(row["val"])
+            start = dt.date.fromisoformat(row["start"]) if "start" in row else None
+        except (KeyError, TypeError, ValueError):
+            continue
+        whole = start is None or 350 <= (end - start).days <= 380
+        if whole and year_end(end) and str(row.get("form", "")).startswith("10-K"):
+            year = end.year - (end.month == 1)
+            if year not in first or filed < first[year][0]:
+                first[year] = (filed, value)
+    return {year: value for year, (_, value) in first.items()}
 
 
 def year_end(day):
@@ -102,6 +120,16 @@ class SecFrames:
         balance = {c: v for c, (v, end, _) in self.frame(SHARES, f"CY{year}Q2I", "shares").items() if middle(end) and v > 0}
         averages = [self.frame(tag, f"CY{year}Q2", "shares") for tag in AVERAGES]
         return balance, tuple({c: v for c, (v, end, _) in frame.items() if middle(end) and v > 0} for frame in averages)
+
+    def first_reported(self, cik, number):
+        """{year: value} from the earliest yearly report that holds the number, under the first name it is reported by."""
+        out = {}
+        for tag in STOCKS.get(number) or FLOWS[number]:
+            body = cached(CONCEPT.format(cik=cik, tag=tag), os.path.join(self._folder, "concepts", f"{cik}-{tag}.json.gz"))
+            found = parse_first_reports(body) if body else {}
+            for year, value in found.items():
+                out.setdefault(year, value)
+        return out
 
     def buyback_prices(self, year):
         """{company: average price paid for its own shares in the second quarter}, an independent look at prices."""

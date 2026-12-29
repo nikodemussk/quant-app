@@ -32,6 +32,11 @@ def june_end(year):
     return dt.date(year, 6, 30)
 
 
+def newest_formation(today):
+    """The last end of June that has passed."""
+    return today.year if today > june_end(today.year) else today.year - 1
+
+
 def growth(before, after, cik):
     return after[cik] / before[cik] if cik in before and cik in after else None
 
@@ -85,6 +90,9 @@ class Panel:
         companies = self.eligible(formed)
         outcomes = {c: o for c in companies if (o := self.outcome(c, formed)) is not None}
         return Year(formed, {c: companies[c] for c in outcomes}, outcomes, {c: companies[c].float_value for c in outcomes})
+
+    def describe(self, cik):
+        return self._companies.company(cik) or {"tickers": [], "name": str(cik)}
 
     def listed_now(self, cik):
         return left_on(self._filings(cik), self._today) is None
