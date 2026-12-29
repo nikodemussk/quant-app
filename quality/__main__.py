@@ -37,6 +37,8 @@ def main():
     if a.command == "restated":
         print("\n".join(restated.lines(restated.compare(panel, frames))))
         return
+    if a.command == "check":
+        print("\n".join(report.well_known(panel)))
     market = companies.market_years(french.factors())
     years = [panel.year(y) for y in companies.YEARS]
     if a.command == "check":

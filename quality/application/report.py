@@ -4,7 +4,7 @@ from ..domain.holding import Costs
 from ..domain.ranking import COMBINED, RULES, fifths
 from ..domain.returns import ASSUMPTIONS, CENTRAL, DROPPED, HARSH_LONG, HARSH_SHORT
 from ..domain.sorts import CANDIDATES, FORMS, SortCosts, break_even_side
-from . import companies, history
+from . import companies, history, known_prices
 
 NO_COSTS = SortCosts(0.0, 0.0, 0.0)
 LONG_SHORT, LONG_ONLY = FORMS
@@ -54,6 +54,13 @@ def history_test(months):
 
 
 # Test 2
+
+def well_known(panel):
+    rows = known_prices.compare(panel)
+    gaps = sorted(abs(ours - web) for _, _, ours, web in rows)
+    return (["company       formed    ours     web"] + [f"{name:<13} {year}  {ours:7.1%} {web:7.1%}" for name, year, ours, web in rows]
+            + [f"median absolute gap {(gaps[3] + gaps[4]) / 2:.1%}, largest {gaps[-1]:.1%}"])
+
 
 def check(years, market, frames):
     out = ["formed  companies  weighted by size  plain mean  market"]
