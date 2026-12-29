@@ -32,6 +32,7 @@ longterm/      long-term research: weather and trend rules on natural gas (Pytho
 rates/         Treasury curve research: trend, carry and curve-shape rules (Python); places no orders
 assetbacked/   what auto loan and credit card ABS are worth, and what losses they survive (Python); places no orders
 mbs/           agency MBS: model value, rate risk and Treasury hedge (Python); places no orders
+shopwatch/     online shop prices: how much and how long a company's goods are discounted (Python); places no orders
 etf/           ETF lead-lag research (Python, fast evaluator in apps/etf_quotes); places no orders
 tests/         unit, recovery and connectivity tests, fault injection, browser test, fuzz/, golden/golden_replay + recorded journal hashes
 tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (which layer may use which),
@@ -302,6 +303,12 @@ python3 -m mbs hedge
 ```
 Model value and Treasury hedge of a mortgage pass-through. Prepayments, volatility and spread are assumed, and no mortgage price is used, so
 nothing here tests a profit. On real rates, a 10-year hedge removed 64% to 73% of mortgage rate variance in 2015 to 2026: `docs/MBS.md`.
+
+```bash
+python3 -m shopwatch check
+```
+Collects shop prices through official APIs (your own keys) or pages whose terms and robots.txt allow it, and flags persistent discounting.
+Never run against a real shop, and no claim that the signal makes money: `docs/SHOPWATCH.md`.
 
 ```bash
 python3 -m etf run --data data/itch/subsets --binary build/etf_quotes --cache /tmp/etf

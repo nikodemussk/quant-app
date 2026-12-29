@@ -30,6 +30,7 @@ python3 -m unittest longterm.tests.test_longterm
 python3 -m unittest rates.tests.test_rates
 python3 -m unittest assetbacked.tests.test_assetbacked
 python3 -m unittest mbs.tests.test_mbs
+python3 -m unittest shopwatch.tests.test_domain shopwatch.tests.test_parsing shopwatch.tests.test_shops
 QA_BUILD=build python3 -m unittest etf.tests.test_etf
 
 step "3/9 hexagon rule (domain/ and application/ include no OS, socket or venue header)"
