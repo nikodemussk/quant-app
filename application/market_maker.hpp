@@ -16,6 +16,7 @@
 #include "domain/pricing/signal.hpp"
 #include "domain/quoting/queue_value.hpp"
 #include "domain/quoting/quoter.hpp"
+#include "domain/quoting/restrictions.hpp"
 #include "domain/quoting/selection.hpp"
 #include "domain/quoting/toxicity.hpp"
 #include "domain/risk/pre_trade_risk.hpp"
@@ -109,21 +110,7 @@ public:
         last_top_ = top;
         dirty_ = false;
         const BookTop others = cfg_.book_includes_own_orders ? without_own(top) : top;
-        fair_ = microprice(others);
-        if (cfg_.signal.enabled && fair_.valid) {
-            if (!same_top)
-                signal_.on_book(ts, others, depth_n(book_, Side::Buy, others.bid, others.bid_qty, 3),
-                                depth_n(book_, Side::Sell, others.ask, others.ask_qty, 3), cfg_.tick);
-            alpha_ticks_ = signal_.ready() ? cfg_.signal.predict_ticks(signal_.values()) : 0.0;
-            fair_.price = mid(others) + alpha_ticks_ * static_cast<double>(cfg_.tick.v);
-        }
-        if (fair_.valid) vol_.on_mid(mid(others), ts);
-        // What the rest of the market says (cross-asset lead) and what the event overlay says (news bias):
-        // both shift fair value, in ticks, on top of this book's own microprice.
-        ext_alpha_used_ = ext_alpha_ticks_;
-        const double pull_at = cfg_.external_alpha_pull_ticks;
-        const double shift = (pull_at > 0.0 ? 0.0 : ext_alpha_ticks_) + bias_ticks_;
-        if (fair_.valid) fair_.price += shift * static_cast<double>(cfg_.tick.v);
+        estimate_fair_value(others, same_top, ts);
         if (risk_.kill_switch().tripped()) [[unlikely]] {
             pull_quotes(ts);  // an order still in flight when the switch tripped could not be cancelled then
             return;
@@ -133,80 +120,7 @@ public:
             return;
         }
         if (!fair_.valid || caution_ >= 2) { pull_quotes(ts); return; }
-        const bool toxic = toxicity_.update(ts, mid(others));
-        const bool unwinding = !selector_.on() || stopped_ || size_blocked_;
-        const std::int64_t held = quote_position();
-        // Portfolio skew: lean against the book's net exposure, not only this name's inventory.
-        const std::int64_t lim = cfg_.quote.max_position.v / 2;
-        const Qty skew_pos{held + closing_ + std::clamp(inventory_offset_, -lim, lim)};
-        QuoteIntent want = quoter_.decide(fair_, others, skew_pos, coeffs_);
-        if (inventory_offset_ != 0 || closing_ != 0) {  // sizes still follow the real position
-            const std::int64_t pos = held, q = cfg_.quote.quote_qty.v, lot = cfg_.risk.lot.v;
-            if (want.bid.active()) want.bid.qty = Qty{std::max<std::int64_t>(0, std::min(q, cfg_.quote.max_position.v - pos)) / lot * lot};
-            if (want.ask.active()) want.ask.qty = Qty{std::max<std::int64_t>(0, std::min(q, cfg_.quote.max_position.v + pos)) / lot * lot};
-        }
-        // Defensive use of the lead: it never moves a quote forward, it only takes away the side the leader
-        // has just moved against, before the slower aggressors arrive.
-        if (pull_at > 0.0) {
-            if (ext_alpha_ticks_ <= -pull_at) want.bid = QuoteSide{};
-            if (ext_alpha_ticks_ >= pull_at) want.ask = QuoteSide{};
-        }
-        if (caution_ == 1) [[unlikely]] {
-            // Event caution: half size, one tick behind where we would normally be.
-            const std::int64_t lot = cfg_.risk.lot.v;
-            auto half = [&](Qty q) { return Qty{std::max(lot, q.v / 2 / lot * lot)}; };
-            if (want.bid.active()) want.bid = QuoteSide{want.bid.price - cfg_.tick, half(want.bid.qty)};
-            if (want.ask.active()) want.ask = QuoteSide{want.ask.price + cfg_.tick, half(want.ask.qty)};
-        }
-        if (toxic) [[unlikely]] {
-            // Paused: stop adding risk, but keep working the side that reduces inventory so the
-            // position isn't stranded for the whole cool-off.
-            const std::int64_t pos = held;
-            if (pos >= 0) want.bid = QuoteSide{};
-            if (pos <= 0) want.ask = QuoteSide{};
-        }
-        if (unwinding) [[unlikely]] {
-            // Not selected right now: only work the inventory down, and never through zero.
-            const std::int64_t pos = held + closing_, lot = cfg_.risk.lot.v;
-            auto cap = [&](QuoteSide& s, std::int64_t left) {
-                const std::int64_t q = std::min(s.qty.v, left / lot * lot);
-                s = q > 0 ? QuoteSide{s.price, Qty{q}} : QuoteSide{};
-            };
-            if (want.bid.active()) cap(want.bid, std::max<std::int64_t>(0, -pos));
-            if (want.ask.active()) cap(want.ask, std::max<std::int64_t>(0, pos));
-        }
-        // The index hedge is about to take from the other side: our own quote there steps aside first.
-        if (hedge_wants_ > 0) want.ask = QuoteSide{};
-        if (hedge_wants_ < 0) want.bid = QuoteSide{};
-        // Queue value only refines the ordinary quote: a caution, a toxicity pause or a lead-based pull stands as is.
-        if (cfg_.quote.queue.acts() && cfg_.quote.ladder_levels == 0 && caution_ == 0 && !toxic && !unwinding && hedge_wants_ == 0 && pull_at <= 0.0) {
-            const double reservation = quoter_.reservation(fair_, skew_pos, coeffs_);
-            weigh_queue(bid_, bid_queue_, others, reservation, skew_pos, want.bid);
-            weigh_queue(ask_, ask_queue_, others, reservation, skew_pos, want.ask);
-        }
-        if (cfg_.quote.ladder_levels > 0 && !unwinding && hedge_wants_ == 0) {
-            const Price gap{cfg_.quote.ladder_gap_ticks * cfg_.tick.v};
-            // The ladder sits behind the primary quote, or behind the touch while the primary is pulled (R2, R5,
-            // toxicity): it is protected by the level in front of it, and pulling it would throw away its priority.
-            // Only the position limit stops it, through the pre-trade check that counts both orders.
-            QuoteSide lb{}, la{};
-            const Qty lq = cfg_.quote.quote_qty;
-            if (want.bid.active()) lb = QuoteSide{want.bid.price - gap, want.bid.qty};
-            else if (!others.bid.is_none() && held < cfg_.quote.max_position.v) lb = QuoteSide{others.bid - gap, lq};
-            if (want.ask.active()) la = QuoteSide{want.ask.price + gap, want.ask.qty};
-            else if (!others.ask.is_none() && -held < cfg_.quote.max_position.v) la = QuoteSide{others.ask + gap, lq};
-            promote(bid_, bid2_, want.bid, lb);
-            promote(ask_, ask2_, want.ask, la);
-            work_side(bid_, ask_, want.bid, ts);
-            work_side(ask_, bid_, want.ask, ts);
-            work_side(bid2_, ask_, lb, ts);
-            work_side(ask2_, bid_, la, ts);
-        } else {
-            work_side(bid_, ask_, want.bid, ts);
-            work_side(ask_, bid_, want.ask, ts);
-            if (bid2_.working()) send_cancel(bid2_, ts);  // the ladder was switched off at run time
-            if (ask2_.working()) send_cancel(ask2_, ts);
-        }
+        requote(others, toxicity_.update(ts, mid(others)), ts);
     }
 
     // ---- driving port: execution reports ---------------------------------------------
@@ -478,6 +392,80 @@ private:
     [[nodiscard]] bool is_quote(const Order* o) const noexcept { return o == &bid_ || o == &ask_ || o == &bid2_ || o == &ask2_; }
     // The inventory the quoter manages: everything but the index hedge.
     [[nodiscard]] std::int64_t quote_position() const noexcept { return position_.shares().v - hedge_shares_; }
+
+    // ---- the decision, step by step ---------------------------------------------------
+    void estimate_fair_value(const BookTop& others, bool same_top, Timestamp ts) noexcept {
+        fair_ = microprice(others);
+        ext_alpha_used_ = ext_alpha_ticks_;
+        if (!fair_.valid) return;
+        if (cfg_.signal.enabled) {
+            if (!same_top)
+                signal_.on_book(ts, others, depth_n(book_, Side::Buy, others.bid, others.bid_qty, 3),
+                                depth_n(book_, Side::Sell, others.ask, others.ask_qty, 3), cfg_.tick);
+            alpha_ticks_ = signal_.ready() ? cfg_.signal.predict_ticks(signal_.values()) : 0.0;
+            fair_.price = mid(others) + alpha_ticks_ * static_cast<double>(cfg_.tick.v);
+        }
+        vol_.on_mid(mid(others), ts);
+        // What the rest of the market says (cross-asset lead) and what the event overlay says (news bias):
+        // both shift fair value, in ticks, on top of this book's own microprice.
+        const double shift = (lead_only_pulls() ? 0.0 : ext_alpha_ticks_) + bias_ticks_;
+        fair_.price += shift * static_cast<double>(cfg_.tick.v);
+    }
+
+    [[nodiscard]] bool lead_only_pulls() const noexcept { return cfg_.external_alpha_pull_ticks > 0.0; }
+
+    void requote(const BookTop& others, bool toxic, Timestamp ts) noexcept {
+        const bool unwinding = !selector_.on() || stopped_ || size_blocked_;
+        const std::int64_t held = quote_position();
+        // Portfolio skew: lean against the book's net exposure, not only this name's inventory.
+        const std::int64_t lim = cfg_.quote.max_position.v / 2;
+        const Qty skew_pos{held + closing_ + std::clamp(inventory_offset_, -lim, lim)};
+
+        QuoteIntent want = quoter_.decide(fair_, others, skew_pos, coeffs_);
+        if (inventory_offset_ != 0 || closing_ != 0) restrict_quote::size_to_position(want, held, cfg_.quote, cfg_.risk.lot);
+        if (lead_only_pulls()) restrict_quote::withdraw_threatened_side(want, ext_alpha_ticks_, cfg_.external_alpha_pull_ticks);
+        if (caution_ == 1) [[unlikely]] restrict_quote::be_cautious(want, cfg_.tick, cfg_.risk.lot);
+        if (toxic) [[unlikely]] restrict_quote::only_reducing_side(want, held);
+        if (unwinding) [[unlikely]] restrict_quote::unwind(want, held + closing_, cfg_.risk.lot);
+        restrict_quote::step_aside_for_hedge(want, hedge_wants_);
+
+        const bool ladder = cfg_.quote.ladder_levels > 0;
+        // Queue value only refines the ordinary quote: a caution, a toxicity pause or a lead-based pull stands as is.
+        const bool ordinary = caution_ == 0 && !toxic && !unwinding && hedge_wants_ == 0 && !lead_only_pulls();
+        if (cfg_.quote.queue.acts() && !ladder && ordinary) {
+            const double reservation = quoter_.reservation(fair_, skew_pos, coeffs_);
+            weigh_queue(bid_, bid_queue_, others, reservation, skew_pos, want.bid);
+            weigh_queue(ask_, ask_queue_, others, reservation, skew_pos, want.ask);
+        }
+        if (ladder && !unwinding && hedge_wants_ == 0) work_ladder(want, others, held, ts);
+        else work_quote(want, ts);
+    }
+
+    void work_quote(const QuoteIntent& want, Timestamp ts) noexcept {
+        work_side(bid_, ask_, want.bid, ts);
+        work_side(ask_, bid_, want.ask, ts);
+        if (bid2_.working()) send_cancel(bid2_, ts);  // the ladder was switched off at run time
+        if (ask2_.working()) send_cancel(ask2_, ts);
+    }
+
+    // The ladder sits behind the primary quote, or behind the touch while the primary is pulled (R2, R5,
+    // toxicity): it is protected by the level in front of it, and pulling it would throw away its priority.
+    // Only the position limit stops it, through the pre-trade check that counts both orders.
+    void work_ladder(const QuoteIntent& want, const BookTop& others, std::int64_t held, Timestamp ts) noexcept {
+        const Price gap{cfg_.quote.ladder_gap_ticks * cfg_.tick.v};
+        const Qty lq = cfg_.quote.quote_qty;
+        QuoteSide lb{}, la{};
+        if (want.bid.active()) lb = QuoteSide{want.bid.price - gap, want.bid.qty};
+        else if (!others.bid.is_none() && held < cfg_.quote.max_position.v) lb = QuoteSide{others.bid - gap, lq};
+        if (want.ask.active()) la = QuoteSide{want.ask.price + gap, want.ask.qty};
+        else if (!others.ask.is_none() && -held < cfg_.quote.max_position.v) la = QuoteSide{others.ask + gap, lq};
+        promote(bid_, bid2_, want.bid, lb);
+        promote(ask_, ask2_, want.ask, la);
+        work_side(bid_, ask_, want.bid, ts);
+        work_side(ask_, bid_, want.ask, ts);
+        work_side(bid2_, ask_, lb, ts);
+        work_side(ask2_, bid_, la, ts);
+    }
 
     [[nodiscard]] QuoteFees quote_fees() const noexcept {
         return QuoteFees{static_cast<double>(-cfg_.fees.maker_fee_e4), cfg_.fees.sec_fee_rate, cfg_.fees.taf_per_share_e4};

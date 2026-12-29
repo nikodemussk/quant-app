@@ -1,6 +1,6 @@
 package com.quantapp.warm.alert;
 
-import com.quantapp.warm.web.Json;
+import com.quantapp.warm.json.Json;
 
 import java.io.IOException;
 import java.net.URI;

@@ -1,7 +1,7 @@
 package com.quantapp.warm.ingest.social;
 
 import com.quantapp.warm.ingest.social.SocialApi.Caller;
-import com.quantapp.warm.web.Json;
+import com.quantapp.warm.json.Json;
 
 import java.util.List;
 import java.util.Map;

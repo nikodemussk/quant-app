@@ -1,5 +1,7 @@
 // Live symbol selection, the index hedge, the closing auction, and the two safety rules: nothing in flight outlives
 // a "stop quoting", and a killed engine sends nothing on a schedule.
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 
 #include <random>
@@ -7,7 +9,9 @@
 
 #include "adapters/inbound/itch/itch_events.hpp"
 #include "application/portfolio_coordinator.hpp"
-#include "apps/backtest/replay.hpp"
+#include "adapters/inbound/itch/recording.hpp"
+#include "apps/simulation/replay.hpp"
+#include "domain/quoting/restrictions.hpp"
 
 using namespace qa;
 
@@ -377,4 +381,91 @@ TEST(ItchCross, DecodesAndRejects) {
     EXPECT_TRUE(src.on_message(m, 40));  // absurd size: ignored
     EXPECT_EQ(sink.seen.size(), 1u);
     EXPECT_EQ(sink.other, 0);
+}
+
+// ---- rules that restrict a quote --------------------------------------------------------------------
+namespace {
+QuoteIntent both_sides(std::int64_t qty) { return {{Price{200'000}, Qty{qty}}, {Price{200'100}, Qty{qty}}}; }
+const Qty kLot{100};
+}  // namespace
+
+TEST(QuoteRestrictions, UnwindingNeverGoesThroughZero) {
+    QuoteIntent q = both_sides(500);
+    restrict_quote::unwind(q, 250, kLot);
+    EXPECT_FALSE(q.bid.active());
+    EXPECT_EQ(q.ask.qty.v, 200);  // whole lots of what is held
+    q = both_sides(500);
+    restrict_quote::unwind(q, -1000, kLot);
+    EXPECT_EQ(q.bid.qty.v, 500);
+    EXPECT_FALSE(q.ask.active());
+    q = both_sides(500);
+    restrict_quote::unwind(q, 50, kLot);
+    EXPECT_FALSE(q.bid.active() || q.ask.active());
+}
+
+TEST(QuoteRestrictions, CautionHalvesAndStepsBackButKeepsALot) {
+    QuoteIntent q = both_sides(500);
+    restrict_quote::be_cautious(q, Price{100}, kLot);
+    EXPECT_EQ(q.bid.price.v, 199'900);
+    EXPECT_EQ(q.ask.price.v, 200'200);
+    EXPECT_EQ(q.bid.qty.v, 200);
+    q = both_sides(100);
+    restrict_quote::be_cautious(q, Price{100}, kLot);
+    EXPECT_EQ(q.ask.qty.v, 100);
+}
+
+TEST(QuoteRestrictions, EachRuleTakesTheRightSide) {
+    QuoteIntent q = both_sides(100);
+    restrict_quote::withdraw_threatened_side(q, -0.5, 0.4);  // the leader fell: our bid is in danger
+    EXPECT_FALSE(q.bid.active());
+    EXPECT_TRUE(q.ask.active());
+    q = both_sides(100);
+    restrict_quote::only_reducing_side(q, 300);
+    EXPECT_FALSE(q.bid.active());
+    EXPECT_TRUE(q.ask.active());
+    q = both_sides(100);
+    restrict_quote::step_aside_for_hedge(q, 1);  // the hedge is about to buy: do not sell to ourselves
+    EXPECT_TRUE(q.bid.active());
+    EXPECT_FALSE(q.ask.active());
+    q = both_sides(100);
+    restrict_quote::step_aside_for_hedge(q, 0);
+    EXPECT_TRUE(q.bid.active() && q.ask.active());
+}
+
+TEST(QuoteRestrictions, SizeFollowsTheRealPosition) {
+    QuotePolicy p;
+    p.quote_qty = Qty{200};
+    p.max_position = Qty{1000};
+    QuoteIntent q = both_sides(200);
+    restrict_quote::size_to_position(q, 850, p, kLot);
+    EXPECT_EQ(q.bid.qty.v, 100);
+    EXPECT_EQ(q.ask.qty.v, 200);
+    restrict_quote::size_to_position(q, 1000, p, kLot);
+    EXPECT_FALSE(q.bid.active());
+}
+
+// ---- a recorded file --------------------------------------------------------------------------------
+TEST(Recording, StopsAtACutOrImpossibleMessage) {
+    const auto file = std::filesystem::temp_directory_path() / ("qa_recording_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".bin");
+    struct Count {
+        int n{0};
+        void on_message(const std::uint8_t*, std::size_t) { ++n; }
+    };
+    const auto messages_in = [&](std::vector<std::uint8_t> bytes) {
+        std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        itch::Recording r(file);
+        Count c;
+        while (!r.done()) { EXPECT_EQ(r.next_ts(), 7); r.feed_next(c); }
+        return c.n;
+    };
+    const std::vector<std::uint8_t> good{0, 11, 'S', 0, 0, 0, 0, 0, 0, 0, 0, 0, 7};
+    const auto then = [&](std::vector<std::uint8_t> tail) { auto v = good; v.insert(v.end(), tail.begin(), tail.end()); return v; };
+    EXPECT_EQ(messages_in({}), 0);
+    EXPECT_EQ(messages_in(good), 1);
+    EXPECT_EQ(messages_in(then(good)), 2);
+    EXPECT_EQ(messages_in(then({0})), 1);               // half a length
+    EXPECT_EQ(messages_in(then({0, 40, 'A', 0})), 1);   // cut in the middle
+    EXPECT_EQ(messages_in(then({0, 3, 'A', 0, 0})), 1); // too short to have a time
+    std::filesystem::remove(file);
+    EXPECT_THROW(itch::Recording{file}, std::runtime_error);
 }

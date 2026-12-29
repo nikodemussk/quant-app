@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "adapters/inbound/itch/itch_events.hpp"
-#include "apps/backtest/replay.hpp"
+#include "apps/simulation/replay.hpp"
 
 using namespace qa;
 namespace fs = std::filesystem;

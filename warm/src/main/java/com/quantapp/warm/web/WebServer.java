@@ -1,11 +1,12 @@
 package com.quantapp.warm.web;
 
-import com.quantapp.warm.app.WarmApp;
 import com.quantapp.warm.auth.Auth;
 import com.quantapp.warm.auth.Role;
 import com.quantapp.warm.backtest.BacktestStore;
 import com.quantapp.warm.control.AuditLog;
 import com.quantapp.warm.control.ControlPlane;
+import com.quantapp.warm.control.EngineCommands;
+import com.quantapp.warm.json.Json;
 import com.quantapp.warm.report.DailyReport;
 import com.quantapp.warm.session.SafePath;
 import com.quantapp.warm.session.SessionStore;
@@ -43,7 +44,7 @@ public final class WebServer {
         Http(int code, String m) { super(m); this.code = code; }
     }
 
-    private final WarmApp app;
+    private final Desk desk;
     private final Config cfg;
     private final Auth auth;
     private final HttpServer server;
@@ -54,8 +55,8 @@ public final class WebServer {
     private final Semaphore streams = new Semaphore(64);
     private volatile boolean stopping;
 
-    public WebServer(WarmApp app, Config cfg) throws IOException {
-        this.app = app;
+    public WebServer(Desk desk, Config cfg) throws IOException {
+        this.desk = desk;
         this.cfg = cfg;
         this.auth = cfg.auth();
         this.console = cfg.console();
@@ -229,10 +230,10 @@ public final class WebServer {
                             return;
                         }
                     }
-                    long v = app.stateVersion();
+                    long v = desk.stateVersion();
                     if (v != seen) {
                         seen = v;
-                        o.write(("data: " + app.stateJson() + "\n\n").getBytes(StandardCharsets.UTF_8));
+                        o.write(("data: " + desk.stateJson() + "\n\n").getBytes(StandardCharsets.UTF_8));
                         o.flush();
                     } else if (now - lastBeat > 10_000) {
                         o.write(": keep-alive\n\n".getBytes(StandardCharsets.UTF_8));
@@ -257,7 +258,7 @@ public final class WebServer {
         Map<String, Object> b = body(ex);
         Object result;
         try {
-            result = app.onLoop(() -> dispatch(path, b, s.user(), s.role()));
+            result = desk.onLoop(() -> dispatch(path, b, s.user(), s.role()));
         } catch (RuntimeException e) {
             throw e;
         } catch (Exception e) {
@@ -298,12 +299,12 @@ public final class WebServer {
         Map<String, String> q = query(ex);
         String[] p = path.split("/", -1);  // "", "api", ...
         switch (path) {
-            case "/api/state" -> sendJson(ex, app.stateJson());
+            case "/api/state" -> sendJson(ex, desk.stateJson());
             case "/api/audit" -> audit(ex);
             case "/api/report" -> {
                 Map<String, Object> r;
                 try {
-                    r = app.onLoop(() -> app.report(false));
+                    r = desk.onLoop(() -> desk.report(false));
                 } catch (Exception e) {
                     throw new Http(504, "the warm path did not answer in time");
                 }
@@ -334,7 +335,7 @@ public final class WebServer {
     }
 
     private void audit(HttpExchange ex) throws IOException {
-        AuditLog a = app.audit();
+        AuditLog a = desk.audit();
         String verdict = AuditLog.verify(a.path());
         List<AuditLog.Entry> r = a.recent();
         Collections.reverse(r);
@@ -344,72 +345,77 @@ public final class WebServer {
     private static final Set<String> TRADING = Set.of("/api/rearm", "/api/speed", "/api/overlay", "/api/enable", "/api/flatten", "/api/params");
 
     private Object dispatch(String path, Map<String, Object> b, String op, Role role) {
-        ControlPlane cp = app.control();
+        ControlPlane cp = desk.control();
         String reason = (String) b.get("reason");
         if (TRADING.contains(path) && !role.canTrade()) {
-            app.audit().record(op, path.substring(5), "", "REFUSED: a viewer may only trip the kill switch");
+            desk.audit().record(op, path.substring(5), "", "REFUSED: a viewer may only trip the kill switch");
             throw new Http(403, "your role may not do this");
         }
-        switch (path) {
-            case "/api/kill": return cp.kill(op, reason);
-            case "/api/rearm": return cp.rearm(op, reason);
-            case "/api/speed": return cp.speed(op, num(b, "speed"));
-            case "/api/overlay": {
-                int level = (int) num(b, "level");
-                List<Object> out = new ArrayList<>();
-                for (int id : app.resolve(str(b, "symbol"))) out.add(cp.overlay(op, id, app.view(id).info.symbol(), level, 0, reason));
-                return out;
-            }
-            case "/api/enable": {
-                boolean on = Boolean.TRUE.equals(b.get("on"));
-                List<Object> out = new ArrayList<>();
-                String s = str(b, "symbol");
-                if ("ALL".equalsIgnoreCase(s)) out.add(cp.enable(op, 0xFFFF, "ALL", on));
-                else for (int id : app.resolve(s)) out.add(cp.enable(op, id, app.view(id).info.symbol(), on));
-                return out;
-            }
-            case "/api/flatten": {
-                List<Object> out = new ArrayList<>();
-                for (int id : app.resolve(str(b, "symbol"))) out.add(cp.flatten(op, id, app.view(id).info.symbol()));
-                return out;
-            }
-            case "/api/params": {
-                Object ch = b.get("changes");
-                if (!(ch instanceof Map<?, ?> m)) throw new IllegalArgumentException("changes must be an object of name: number");
-                Map<String, Double> changes = new LinkedHashMap<>();
-                for (var e : m.entrySet()) {
-                    if (!(e.getValue() instanceof Number n)) throw new IllegalArgumentException(e.getKey() + " must be a number");
-                    changes.put(String.valueOf(e.getKey()), n.doubleValue());
-                }
-                List<Object> out = new ArrayList<>();
-                for (int id : app.resolve(str(b, "symbol"))) {
-                    WarmApp.SymbolView v = app.view(id);
-                    if (v.params == null) throw new IllegalArgumentException(v.info.symbol() + ": engine has not reported its parameters yet");
-                    out.add(cp.changeParams(op, id, v.info.symbol(), v.params, changes, reason));
-                }
-                return out;
-            }
-            default: {
-                String[] p = path.split("/");  // /api/proposals/{id}/{verb}
-                if (p.length == 5 && "proposals".equals(p[2]) && p[3].matches("[0-9]{1,15}")) {
-                    long id = Long.parseLong(p[3]);
-                    if ("approve".equals(p[4])) {
-                        if (!role.canApprove()) {
-                            app.audit().record(op, "approve", "proposal " + id, "REFUSED: needs the approver role");
-                            throw new Http(403, "approving needs the approver role");
-                        }
-                        WarmApp.SymbolView v = app.view(cp.proposalSymbol(id));
-                        return cp.approve(id, op, v == null ? null : v.params);
-                    }
-                    if ("decline".equals(p[4])) {
-                        boolean own = cp.proposals().stream().anyMatch(x -> x.id() == id && x.proposer().equals(op));
-                        if (!role.canApprove() && !(own && role.canTrade())) throw new Http(403, "only an approver or the proposer may decline");
-                        return cp.decline(id, op, reason);
-                    }
-                }
-                throw new Http(404, "unknown endpoint");
-            }
+        return switch (path) {
+            case "/api/kill" -> cp.kill(op, reason);
+            case "/api/rearm" -> cp.rearm(op, reason);
+            case "/api/speed" -> cp.speed(op, num(b, "speed"));
+            case "/api/overlay" -> overlay(b, op, (int) num(b, "level"), reason);
+            case "/api/enable" -> enable(b, op, Boolean.TRUE.equals(b.get("on")));
+            case "/api/flatten" -> desk.resolve(str(b, "symbol")).stream().map(i -> cp.flatten(op, i.id(), i.symbol())).toList();
+            case "/api/params" -> changeParams(b, op, reason);
+            default -> proposal(path, op, role, reason);
+        };
+    }
+
+    private Object overlay(Map<String, Object> b, String op, int level, String reason) {
+        return desk.resolve(str(b, "symbol")).stream().map(i -> desk.control().overlay(op, i.id(), i.symbol(), level, 0, reason)).toList();
+    }
+
+    private Object enable(Map<String, Object> b, String op, boolean on) {
+        String symbol = str(b, "symbol");
+        ControlPlane cp = desk.control();
+        if ("ALL".equalsIgnoreCase(symbol)) return List.of(cp.enable(op, EngineCommands.ALL, "ALL", on));
+        return desk.resolve(symbol).stream().map(i -> cp.enable(op, i.id(), i.symbol(), on)).toList();
+    }
+
+    private Object changeParams(Map<String, Object> b, String op, String reason) {
+        if (!(b.get("changes") instanceof Map<?, ?> asked)) throw new IllegalArgumentException("changes must be an object of name: number");
+        Map<String, Double> changes = new LinkedHashMap<>();
+        for (var e : asked.entrySet()) {
+            if (!(e.getValue() instanceof Number n)) throw new IllegalArgumentException(e.getKey() + " must be a number");
+            changes.put(String.valueOf(e.getKey()), n.doubleValue());
         }
+        List<Object> out = new ArrayList<>();
+        for (Desk.Instrument i : desk.resolve(str(b, "symbol"))) {
+            if (i.params() == null) throw new IllegalArgumentException(i.symbol() + ": engine has not reported its parameters yet");
+            out.add(desk.control().changeParams(op, i.id(), i.symbol(), i.params(), changes, reason));
+        }
+        return out;
+    }
+
+    /** /api/proposals/{id}/approve or /decline */
+    private Object proposal(String path, String op, Role role, String reason) {
+        String[] p = path.split("/");
+        if (p.length != 5 || !"proposals".equals(p[2]) || !p[3].matches("[0-9]{1,15}")) throw new Http(404, "unknown endpoint");
+        long id = Long.parseLong(p[3]);
+        return switch (p[4]) {
+            case "approve" -> approve(id, op, role);
+            case "decline" -> decline(id, op, role, reason);
+            default -> throw new Http(404, "unknown endpoint");
+        };
+    }
+
+    private Object approve(long id, String op, Role role) {
+        if (!role.canApprove()) {
+            desk.audit().record(op, "approve", "proposal " + id, "REFUSED: needs the approver role");
+            throw new Http(403, "approving needs the approver role");
+        }
+        ControlPlane cp = desk.control();
+        Desk.Instrument i = desk.instrument(cp.proposalSymbol(id));
+        return cp.approve(id, op, i == null ? null : i.params());
+    }
+
+    private Object decline(long id, String op, Role role, String reason) {
+        ControlPlane cp = desk.control();
+        boolean own = cp.proposals().stream().anyMatch(x -> x.id() == id && x.proposer().equals(op));
+        if (!role.canApprove() && !(own && role.canTrade())) throw new Http(403, "only an approver or the proposer may decline");
+        return cp.decline(id, op, reason);
     }
 
     private static String str(Map<String, Object> b, String k) {

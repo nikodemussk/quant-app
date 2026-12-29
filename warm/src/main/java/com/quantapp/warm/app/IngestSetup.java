@@ -1,6 +1,13 @@
-package com.quantapp.warm.ingest;
+package com.quantapp.warm.app;
 
+import com.quantapp.warm.ingest.Calendar;
+import com.quantapp.warm.ingest.Edgar;
+import com.quantapp.warm.ingest.Gdelt;
+import com.quantapp.warm.ingest.Halts;
+import com.quantapp.warm.ingest.Http;
 import com.quantapp.warm.ingest.InfoEvent.Kind;
+import com.quantapp.warm.ingest.Rss;
+import com.quantapp.warm.ingest.Source;
 import com.quantapp.warm.ingest.social.SocialSetup;
 
 import java.io.IOException;
@@ -37,9 +44,9 @@ public final class IngestSetup {
         // The SEC asks every client to say who it is; without that we do not call it.
         String secAgent = a.getOrDefault("--sec-user-agent", System.getenv().getOrDefault("QA_SEC_USER_AGENT", ""));
         Http plain = new Http(USER_AGENT, 5_000), sec = secAgent.isBlank() ? null : new Http(secAgent, 500);
-        if (sec != null) out.add(new Sources.Edgar(sec::get, symbols, 24 * 3_600_000L));
-        out.add(new Sources.Halts(plain::get, symbols));
-        out.add(new Sources.Gdelt(plain::get, companies));
+        if (sec != null) out.add(new Edgar(sec::get, symbols, 24 * 3_600_000L));
+        out.add(new Halts(plain::get, symbols));
+        out.add(new Gdelt(plain::get, companies));
         out.addAll(feeds(Path.of(a.getOrDefault("--feeds", "warm/config/feeds.csv")), plain, sec, companies));
         out.addAll(SocialSetup.sources(properties(a.get("--social")), System.getenv(), new Http(USER_AGENT, 1_000)::call, companies));
         return out;
@@ -48,8 +55,8 @@ public final class IngestSetup {
     private static List<Source> calendars(Map<String, String> a, LongSupplier replayClockMs) throws IOException {
         Path replay = Path.of(a.getOrDefault("--replay-events", "warm/config/replay_events.csv"));
         Path live = Path.of(a.getOrDefault("--calendar", "warm/config/calendar.csv"));
-        return List.of(new Sources.Calendar("replay-calendar", Sources.Calendar.load(replay), replayClockMs),
-                new Sources.Calendar("calendar", Sources.Calendar.load(live), System::currentTimeMillis));
+        return List.of(new Calendar("replay-calendar", Calendar.load(replay), replayClockMs),
+                new Calendar("calendar", Calendar.load(live), System::currentTimeMillis));
     }
 
     /** --ingest-symbols, or everything in the reference data. */
@@ -65,7 +72,7 @@ public final class IngestSetup {
             String[] f = line.split(",", 3);
             if (f.length < 3) continue;
             Http http = f[2].contains("sec.gov") ? sec : plain;
-            if (http != null) out.add(new Sources.Rss(http::get, f[0].trim(), Kind.valueOf(f[1].trim()), f[2].trim(), companies));
+            if (http != null) out.add(new Rss(http::get, f[0].trim(), Kind.valueOf(f[1].trim()), f[2].trim(), companies));
         }
         return out;
     }

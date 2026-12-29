@@ -1,11 +1,8 @@
 package com.quantapp.warm.control;
 
-import com.quantapp.warm.ipc.MappedRing;
-import com.quantapp.warm.ipc.Wire;
 import com.quantapp.warm.model.Model.CommandAck;
 import com.quantapp.warm.model.Model.Params;
 
-import java.nio.ByteBuffer;
 import java.util.*;
 
 /**
@@ -32,7 +29,7 @@ public final class ControlPlane {
 
     static boolean isSystem(String operator) { return SYSTEM.equals(operator) || EVENTS.equals(operator); }
 
-    private final MappedRing control;
+    private final EngineCommands engine;
     private final AuditLog audit;
     private long nextSeq = 1;
     private long nextProposal = 1;
@@ -41,8 +38,8 @@ public final class ControlPlane {
     private final Map<Long, Long> proposalBySeq = new HashMap<>();
     private final Map<Long, Map<String, Double>> proposedChanges = new HashMap<>();
 
-    public ControlPlane(MappedRing control, AuditLog audit) {
-        this.control = control;
+    public ControlPlane(EngineCommands engine, AuditLog audit) {
+        this.engine = engine;
         this.audit = audit;
     }
 
@@ -52,8 +49,7 @@ public final class ControlPlane {
         return operator;
     }
 
-    private Command send(String operator, String action, String detail, int type, ByteBuffer payload, long seq) {
-        boolean ok = control.write(type, payload);
+    private Command send(String operator, String action, String detail, long seq, boolean ok) {
         Command c = new Command(seq, operator, action, detail, System.currentTimeMillis(), ok ? Status.SENT : Status.FAILED,
                 ok ? "" : "control ring full: engine not reading");
         commands.put(seq, c);
@@ -69,7 +65,7 @@ public final class ControlPlane {
     public Command kill(String operator, String reason) {
         need(operator);
         long seq = nextSeq++;
-        return send(operator, "kill", reason == null ? "" : reason, Wire.CMD_KILL, Wire.simple(seq), seq);
+        return send(operator, "kill", reason == null ? "" : reason, seq, engine.kill(seq));
     }
 
     public Command rearm(String operator, String reason) {
@@ -77,20 +73,20 @@ public final class ControlPlane {
         if (isSystem(operator)) throw new IllegalArgumentException("only a person can re-arm the kill switch");
         if (reason == null || reason.isBlank()) throw new IllegalArgumentException("re-arming needs a reason");
         long seq = nextSeq++;
-        return send(operator, "rearm", reason, Wire.CMD_REARM, Wire.simple(seq), seq);
+        return send(operator, "rearm", reason, seq, engine.rearm(seq));
     }
 
     public Command enable(String operator, int symId, String symbol, boolean on) {
         need(operator);
         if (isSystem(operator) && on) throw new IllegalArgumentException("the system cannot switch quoting on");
         long seq = nextSeq++;
-        return send(operator, on ? "enable" : "disable", symbol, Wire.CMD_ENABLE, Wire.enable(seq, symId, on), seq);
+        return send(operator, on ? "enable" : "disable", symbol, seq, engine.enable(seq, symId, on));
     }
 
     public Command flatten(String operator, int symId, String symbol) {
         need(operator);
         long seq = nextSeq++;
-        return send(operator, "flatten", symbol, Wire.CMD_FLATTEN, Wire.flatten(seq, symId), seq);
+        return send(operator, "flatten", symbol, seq, engine.flatten(seq, symId));
     }
 
     /** Event overlay for one symbol (or all): 0 normal, 1 caution, 2 paused; plus a fair-value bias in ticks. */
@@ -101,14 +97,14 @@ public final class ControlPlane {
         if (!(Math.abs(biasTicks) <= 0.5)) throw new IllegalArgumentException("bias must be within 0.5 ticks");
         long seq = nextSeq++;
         return send(operator, "overlay", symbol + " level " + level + (biasTicks != 0 ? " bias " + biasTicks : "")
-                + (reason == null || reason.isBlank() ? "" : " (" + reason + ")"), Wire.CMD_SET_OVERLAY, Wire.overlay(seq, symId, level, biasTicks), seq);
+                + (reason == null || reason.isBlank() ? "" : " (" + reason + ")"), seq, engine.overlay(seq, symId, level, biasTicks));
     }
 
     public Command speed(String operator, double speed) {
         need(operator);
         if (speed < 0 || speed > 100_000) throw new IllegalArgumentException("speed must be between 0 and 100000");
         long seq = nextSeq++;
-        return send(operator, "speed", String.valueOf(speed), Wire.CMD_SET_SPEED, Wire.speed(seq, speed), seq);
+        return send(operator, "speed", String.valueOf(speed), seq, engine.speed(seq, speed));
     }
 
     /**
@@ -124,7 +120,7 @@ public final class ControlPlane {
         String detail = symbol + " " + diff(before, after) + (reason == null || reason.isBlank() ? "" : " (" + reason + ")");
         if (raised.isEmpty()) {
             long seq = nextSeq++;
-            return send(operator, "params", detail, Wire.CMD_SET_PARAMS, Wire.setParams(seq, symId, after), seq);
+            return send(operator, "params", detail, seq, engine.params(seq, symId, after));
         }
         Proposal p = new Proposal(nextProposal++, symId, symbol, operator, reason, before, after, raised, System.currentTimeMillis(),
                 Status.PENDING_APPROVAL, null);
@@ -164,7 +160,7 @@ public final class ControlPlane {
                 p.wallMs(), Status.APPROVED, approver));
         proposalBySeq.put(seq, proposalId);
         return send(approver, "approve", "proposal " + proposalId + " by " + p.proposer() + ": " + p.symbol() + " " + diff(p.before(), p.after()),
-                Wire.CMD_SET_PARAMS, Wire.setParams(seq, p.symId(), p.after()), seq);
+                seq, engine.params(seq, p.symId(), p.after()));
     }
 
     public Proposal decline(long proposalId, String operator, String reason) {

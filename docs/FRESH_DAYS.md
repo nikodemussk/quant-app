@@ -84,3 +84,4 @@ $11,318.18 in total, against $11,331 published (0.1% less).
 ## Conclusion
 
 Do not trade this configuration. A next version has to be designed on days already used, frozen, and tested on the unopened 2026 files.
+That version is round 8; its test is in [ROUND8.md](ROUND8.md).

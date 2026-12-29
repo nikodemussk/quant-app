@@ -1,7 +1,7 @@
 package com.quantapp.warm.session;
 
 import com.quantapp.warm.model.Model.Snapshot;
-import com.quantapp.warm.web.Json;
+import com.quantapp.warm.json.Json;
 
 import java.io.BufferedReader;
 import java.io.IOException;

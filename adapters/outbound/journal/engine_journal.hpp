@@ -43,6 +43,8 @@
 namespace qa::ejournal {
 
 struct CorruptJournal : std::runtime_error { using std::runtime_error::runtime_error; };
+// Locked by another engine, or the disk refuses. An engine must not trade without the journal it was told to keep.
+struct JournalUnavailable : std::runtime_error { using std::runtime_error::runtime_error; };
 
 enum class RecType : std::uint16_t { SessionStart = 1, Order = 2, Params = 3, Operator = 4, Overlay = 5, Progress = 6, End = 7, Recovered = 8 };
 
@@ -238,13 +240,13 @@ public:
     explicit Writer(const std::string& path, bool sync = false) : path_(path), sync_(sync) {
 #if defined(_WIN32)
         if (_sopen_s(&fd_, path.c_str(), _O_RDWR | _O_CREAT | _O_BINARY, _SH_DENYWR, _S_IREAD | _S_IWRITE) != 0)
-            throw std::runtime_error("cannot open " + path + " (is another engine running here?)");
+            throw JournalUnavailable("cannot open " + path + " (is another engine running here?)");
 #else
         fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd_ < 0) throw std::runtime_error("cannot open " + path);
+        if (fd_ < 0) throw JournalUnavailable("cannot open " + path);
         if (::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
             ::close(fd_);
-            throw std::runtime_error(path + " is in use: another engine is running here");
+            throw JournalUnavailable(path + " is in use: another engine is running here");
         }
 #endif
         buf_.reserve(1 << 16);
@@ -294,7 +296,7 @@ public:
             const auto n = ::write(fd_, buf_.data() + done, buf_.size() - done);
             if (n < 0 && errno == EINTR) continue;
 #endif
-            if (n <= 0) throw std::runtime_error("cannot write " + path_);
+            if (n <= 0) throw JournalUnavailable("cannot write " + path_);
             done += static_cast<std::size_t>(n);
         }
         if (done > 0 && sync_) {
@@ -305,7 +307,7 @@ public:
 #else
             const int rc = ::fdatasync(fd_);
 #endif
-            if (rc != 0) throw std::runtime_error("cannot sync " + path_);
+            if (rc != 0) throw JournalUnavailable("cannot sync " + path_);
         }
         buf_.clear();
     }
@@ -321,7 +323,7 @@ private:
 #else
         const bool ok = ::ftruncate(fd_, static_cast<off_t>(size)) == 0 && ::lseek(fd_, 0, SEEK_END) >= 0;
 #endif
-        if (!ok) throw std::runtime_error("cannot truncate " + path_);
+        if (!ok) throw JournalUnavailable("cannot truncate " + path_);
     }
     std::string path_;
     bool sync_;
