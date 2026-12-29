@@ -69,6 +69,9 @@ Mean daily net and its 95% t interval over days: wholly above zero, *supported i
 - **Count of variants:** 24 x 7 x 4 = 672 scored on the early days, 28 tested later. With 28 tests and no effect anywhere, about 0.7 would look
   "supported" by luck. A single cell also has to clear a Bonferroni interval (99.82%) before it is called more than a lead.
 
+**Details settled while writing the code, still before any run:** a decision is taken when a touch price of either fund changes; beta needs 20 returns; the hedge
+is retried until the closing order goes out; the total counts a pair without a qualifying setting as zero.
+
 ### B. The leader's move as information
 
 **B1, prediction.** Every 10 ms from 10:00 to 15:50, for horizons h of 10 ms, 100 ms, 1 s and 10 s: predict the follower's mid return over the next h from the
