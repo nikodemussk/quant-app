@@ -95,3 +95,141 @@ the newest balance sheet is more than 200 days older than the chosen day (460 fo
    Healthy means only "did not file for bankruptcy". An alarm on a company that merely struggled still counts as false.
 
 Tag lists and period logic may be corrected after seeing misses, because these are reading errors; such corrections are listed. Thresholds, areas and the grade rule are not changed.
+
+## Results
+
+Run on 29 December 2026 over the 84 companies of the table (83 readable; Nokia reports under IFRS, which is not read). Reproduce with `identities`, `replay BBBY` and `alarms`.
+
+### Corrected after seeing misses
+
+Reading errors only; no threshold, area or grade rule was changed.
+
+- Proxy statements repeat profits in tables about pay. Only 10-K, 10-Q, 20-F, 40-F and 8-K facts are now read.
+- Tags added for profit available to common shareholders, cash including discontinued parts or restricted cash, merchandise cost, notes payable, loan-loss provisions.
+- Many retailers tag only net interest. Then interest *paid* in cash is used, and the text says "interest paid". It is lumpier than the expense.
+- Tractor Supply tagged its 2025 profit for the year as the fourth quarter's too. A fourth quarter equal to the year is no longer believed.
+- Three more lines are filled in by arithmetic than the plan said: cost of sales from gross profit, a bank's revenue from its two halves, and total debt as the sum of the kinds reported. **Debt is therefore a lower bound**, shown as "at least".
+
+### 1. Identities
+
+| Check | Holds | Companies | Misses, by likely cause |
+|---|---:|---:|---|
+| assets = reported total of liabilities and equity | 5,359 of 5,408 (99.1%) | 83 | 49 one side restated later |
+| assets = liabilities + equity + minority interest | 3,112 of 3,224 (96.5%) | 55 | 65 restated, 28 sides from different filings, 19 part under another tag |
+| Q1 + Q2 + Q3 = nine months | 3,747 of 3,846 (97.4%) | 81 | 86 restated, 11 unexplained, 2 different filings |
+| four separately reported quarters = year | 1,683 of 1,798 (93.6%) | 63 | 94 restated, 20 different filings, 1 the Tractor Supply slip |
+| operating + investing + financing + currency = change in cash | 4,811 of 4,969 (96.8%) | 83 | 129 currency or discontinued operations apart, 17 restated, 11 different filings, 1 reversed sign |
+| change in cash = closing - opening | 4,594 of 4,899 (93.8%) | 83 | 156 restated (mostly restricted cash added to the definition in 2018), 110 different filings, 38 cash held for sale, 1 reversed sign |
+
+"Restated" means the sum does hold with every number as first filed: the misses are mostly two versions of history meeting, not wrong arithmetic. The other causes are guesses by rule. The remark on restricted cash is an inference
+from the dates, not counted. The first check covers 28 companies more than the second because those never tag total liabilities; for them liabilities are derived, which proves nothing. Looked at one by one: Home Depot reported the
+change in cash for October 2010 with the wrong sign; General Electric's annual reports for 2012 and 2016 repeat old quarters under the plain revenue tag with the figure of a part of the group (2.7 bn instead of 28 bn in 2015).
+**That second kind can mislead the tool**, because the newest version wins: old quarters of such a company may be wrong, and only this check shows it.
+
+| Company | Kind | Balance total | Nine months | Four quarters | Cash flows | Cash balances |
+|---|---|---:|---:|---:|---:|---:|
+| Target | retailer | 74/74 | 40/42 | 25/28 | 62/66 | 39/39 |
+| Walmart | retailer | 73/74 | 73/73 | 43/43 | 75/75 | 66/71 |
+| Costco | retailer, 12 to 17-week quarters | 66/70 | 71/71 | 46/46 | 63/63 | 72/72 |
+| Bed Bath & Beyond | failed retailer | 56/56 | 24/24 | 18/18 | 32/38 | 46/47 |
+| Apple | technology | 71/71 | 55/55 | 38/38 | 68/68 | 75/75 |
+| Microsoft | technology | 70/70 | 53/53 | 34/38 | 62/62 | 74/74 |
+| Intel | manufacturer | 71/71 | 59/59 | none reported | 55/55 | 64/64 |
+| JPMorgan | bank | 70/71 | 27/27 | none reported | 75/75 | 40/40 |
+| Travelers | insurer | 71/71 | 37/37 | 25/25 | 48/48 | 33/34 |
+| Ford | manufacturer with a bank inside | 62/71 | 55/58 | 10/13 | 40/42 | 51/51 |
+
+The table has 127 fiscal years of 53 weeks, at 43 companies. In them the separately reported quarters add up in 200 of 210 cases.
+
+### 2. Headlines against press releases
+
+All agree, to the rounding of the release. Quarters marked * are derived here (the year less nine months).
+
+| Company, period | This tool | Release |
+|---|---|---|
+| Target, 53 weeks to 3 Feb 2024 | revenue 107,412 m, net 4,138 m, inventory 11,886 m, operating profit 5,707 m | [107.4 bn, 4,138 m, 11,886 m, 5.7 bn](https://corporate.target.com/press/release/2024/03/target-corporation-reports-fourth-quarter-and-full-year-2023-earnings) |
+| Costco, 53 weeks to 3 Sep 2023 | revenue 242,290 m, net 6,292 m | [242,290 m, 6.292 bn](https://www.sec.gov/Archives/edgar/data/909832/000090983223000038/costex9918-k92623.htm) |
+| Costco, 17 weeks to 3 Sep 2023* | net 2,160 m | the same release: 2.160 bn |
+| Apple, 53 weeks to 30 Sep 2023 | revenue 383,285 m, net 96,995 m | [383,285 m, 96,995 m](https://sec.gov/Archives/edgar/data/320193/000032019323000104/a8-kex991q4202309302023.htm) |
+| JPMorgan, 2023 | net 49,552 m, assets 3,875 bn, equity 328 bn | [49.6 bn, 3.9 trn, 328 bn](https://www.sec.gov/Archives/edgar/data/19617/000001961724000049/a4q23erfexhibit991narrative.htm) |
+| Intel, 2024, and its last quarter* | revenue 53,101 m, net -18,756 m; 14,260 m, -126 m | [53.1 bn, -18.8 bn; 14.3 bn, -0.1 bn](https://www.intc.com/news-events/press-releases/detail/1726/intel-reports-fourth-quarter-and-full-year-2024-financial-results) |
+| Bed Bath & Beyond, quarter to 26 Nov 2022 | revenue 1,259 m, net -393.0 m, gross margin 22.1% | [1.259 bn, -393.0 m, 22.1%](https://www.sec.gov/Archives/edgar/data/886158/000088615823000002/exhibit991-pressreleaseq32.htm) |
+
+The releases were read as search results, not opened: www.sec.gov is not reachable from here.
+
+### 3. Bed Bath & Beyond, on the day of each report
+
+Chapter 11 on [23 April 2023](https://www.pbs.org/newshour/economy/bed-bath-beyond-files-for-bankruptcy-protection-after-failing-to-secure-funding). Growth and margin are the latest quarter's, against a year before.
+
+| Filed | Grade | F | Altman Z'' | Sales | Inventory | Margin, points | Warnings |
+|---|---|---|---|---:|---:|---:|---|
+| 30 Jun 2021 | B | 9 | 7.02 safe | +49.4% | -30.2% | +5.8 | thin cover |
+| 30 Sep 2021 | D | 3 | 6.29 safe | -26.2% | -22.5% | -6.5 | sales falling, loss, negative free cash flow, thin cover, heavy debt |
+| 6 Jan 2022 | E | 2 | 6.31 safe | -28.3% | +7.4% | -0.9 | those, **discounting ahead**, margin falling, cash burn, weak F |
+| 21 Apr 2022 | D | 4 | 6.01 safe | -21.7% | +3.2% | -3.3 | the same without cash burn and weak F |
+| 29 Jun 2022 | E | 2 | 5.21 safe | -25.1% | +12.5% | -8.6 | all of these, two months of cash, negative equity |
+| 30 Sep 2022 | E | 2 | 4.89 safe | -27.6% | -0.9% | -2.6 | the same |
+| 26 Jan 2023 | E | 2 | 3.15 safe | -33.0% | -24.9% | -13.5 | the same, short of current assets |
+
+**This proves nothing about prediction.** It is one company, picked because it failed, with an ending the author knew when writing the rules.
+
+Two things to learn from it. **The Altman score called it safe to the end.** Its Z'' gives much weight to retained earnings, and on 27 August 2022 the company still showed 8.9 bn of them,
+because 11.7 bn of buybacks stood on a separate line, although its equity was already negative.
+And the best report, F 9 of 9 and grade B, came first: twelve months later it had two months of cash.
+
+### 4. False alarms
+
+The *Bed Bath pattern* is the nine warnings seen on at least half of those seven reports: sales falling, discounting ahead, loss, margin falling, cash burn, negative free cash flow, thin cover, heavy debt, weak F.
+
+| | Healthy: 4,303 reports, 83 companies | | Within 24 months of bankruptcy: 55 reports, 8 hand-picked companies |
+|---|---:|---:|---:|
+| **Warning** | **Share of reports (95%)** | **Companies ever** | **Share of reports** |
+| whole pattern | 0.3% (0.0 to 0.6) | 5 of 83 | 11% (6 reports, 4 of them Bed Bath itself) |
+| grade D or E | 9.1% (6.4 to 12.4) | **53 of 83** | 87% |
+| grade E | 1.9% (0.9 to 3.2) | 19 of 83 | 56% |
+| margin falling | 18.4% (15.0 to 21.9) | 67 | 51% |
+| Altman distress | 16.5% (11.0 to 22.9) | 43 | 58% |
+| heavy debt | 11.4% (8.1 to 15.2) | 46 | 93% |
+| loss | 11.3% (8.1 to 15.1) | 52 | 82% |
+| sales falling | 10.2% (8.1 to 12.6) | 56 | 58% |
+| discounting ahead | 9.6% (7.5 to 11.9) | 53 | 35% |
+| thin cover | 8.7% (6.0 to 12.1) | 45 | 87% |
+| negative equity | 7.4% (3.9 to 11.8) | 20 | 42% |
+| negative free cash flow | 7.3% (4.9 to 10.3) | 39 | 76% |
+| receivables ahead | 6.8% (4.7 to 8.9) | 44 | 4% |
+| dilution | 4.4% (2.7 to 6.4) | 30 | 13% |
+| cash burn | 3.3% (1.7 to 5.3) | 21 | 58% |
+| short runway | 2.0% (1.1 to 3.2) | 23 | 58% |
+| high accruals | 2.0% (1.1 to 3.1) | 24 | 18% |
+| Beneish flag | 1.4% (0.8 to 2.2) | 21 | 7% |
+| weak F | 1.3% (0.6 to 2.1) | 16 | 36% |
+| short of current assets | 0.9% (0.3 to 1.8) | 9 | 27% |
+
+- **A bad grade is common and usually not followed by bankruptcy.** 391 healthy reports got D or E, against 48 of failing companies, although failures are heavily over-represented here (8 of 84). In a real market the odds would be far worse.
+  Wayfair (30 reports), AMD (26) and Snap (21) top the list of companies that never failed. In 2020 it was 61 of 318 reports.
+- **The whole pattern is rare but not proof either.** The 11 false alarms: AMD (4, in 2013 and 2015), Penney (4, in 2013), Mattel (2018), Sears (2016), Express (2021). AMD and Mattel recovered. The other three did fail, but more than two years later.
+  Without Bed Bath, which defined it, the pattern caught only 2 of 48 reports before a bankruptcy.
+- **Every warning is a reason to read the filing, not a verdict.** Altman distress is raised by plain retailers and telephone companies, negative equity by companies that buy back many shares.
+- Only 75 companies here never failed, chosen today and mostly large: survivors. The rates do not describe small companies, and the reports of one company are not independent; the intervals resample companies for that reason. Bankruptcy dates are the days before
+  or of the 8-K with item 1.03 in the SEC's index.
+
+## Limits
+
+- Not investment advice, and nothing here was tested against share prices.
+- `as_of` uses the filing date. Reports often come after the market closes, so treat a figure as known from the next day. Press releases come days earlier and are not used. The company's industry code is today's.
+- What the SEC's interface does not hold is not seen: XBRL starts between 2009 and 2011, and Citigroup's 2026 figures were missing on the day of the run, so it is "too thin to grade". Foreign companies give one report a year; IFRS is not read.
+- Company-specific tags are not in this data. McDonald's and Starbucks have no gross margin, several retailers no receivables, and then no Beneish score. Ford and GM hide a bank, so their debt and Altman score mislead; most of their debt is not found.
+- Leases are not counted as debt, which flatters retailers. For some banks "revenue" may be before interest expense.
+- Automatic reading: check the filing before relying on a number. `--json` gives tag and accession number of each.
+
+## Sources of the formulas
+
+- F score: J. Piotroski, "Value Investing: The Use of Historical Financial Statement Information to Separate Winners from Losers", 2000; [paper](https://www.anderson.ucla.edu/documents/areas/prg/asam/2019/F-Score.pdf),
+  [signals](https://en.wikipedia.org/wiki/Piotroski_F-score), [change in leverage](https://www.aaii.com/journal/article/simple-methods-to-improve-the-piotroski-f-score).
+- Altman: 1968 formula in [his own words](https://rpc.cfainstitute.org/blogs/enterprising-investor/2016/the-altman-z-score-in-edward-altmans-own-words); [Z'](https://metricgate.com/docs/altman-z-score/);
+  [Z''](https://en.wikipedia.org/wiki/Altman_Z-score).
+- Beneish: "The Detection of Earnings Manipulation", [Financial Analysts Journal, 1999](https://rpc.cfainstitute.org/research/financial-analysts-journal/1999/the-detection-of-earnings-manipulation);
+  [coefficients](https://en.wikipedia.org/wiki/Beneish_M-score). One page prints 4.697 for TATA where the others have 4.679.
+- Formulas were checked against search results, not against the papers themselves.
+- Inventory growing faster than sales and falling gross margins as signals: this goes back to Lev and Thiagarajan (1993) and [Abarbanell and Bushee (1997)](https://econpapers.repec.org/RePEc:bla:joares:v:35:y:1997:i:1:p:1-24).
+  That these two signals are among theirs is from memory; the search did not show it.
