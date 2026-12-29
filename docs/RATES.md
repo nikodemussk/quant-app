@@ -1,0 +1,65 @@
+# Slow rules on the Treasury curve
+
+Research only: it places no orders. Decides once a week and holds for weeks. Code: [`rates/`](../rates/README.md).
+
+## Plan, written and committed before any rule was run
+
+Before writing this, only file headers, dates and the fit of the curve parameters were looked at. No return was computed.
+
+**Question.** Does trend, carry or curve shape say anything about Treasury returns that is left after costs, and is it more than being long bonds?
+
+**Data.** The Federal Reserve's fitted nominal curve (Gurkaynak, Sack and Wright, `feds200628.csv`, sha256 `8db3461b...`), used from 25 November 1985, when it first
+reaches 30 years, to 24 December 2026. Financing is the effective federal funds rate (FRED `DFF`, sha256 `f074545c...`). Constant-maturity yields of the Fed's
+H.15 release (FRED `DGS*`) serve only as an independent check. The curve is a staff research product, revised without notice; its page shows no licence terms. The files are
+downloaded, never committed.
+
+**Returns.** At each close, buy a par bond of exactly 2, 5, 10 or 30 years on the fitted curve; at the next close value the same bond, now a little shorter, on the new
+curve. The price change then contains yield moves, carry and roll-down. Subtract funds rate x calendar days / 360. Everything is stated per basis point of
+rate risk (DV01, from the closed-form modified duration of a par bond).
+
+*Check:* the same returns from H.15 yields with a closed-form annuity price. Expected: daily correlation above 0.95 and a mean gap below 0.5% a year.
+
+*Approximation:* futures (ZT, ZF, ZN, ZB) follow their cheapest bond to deliver, which is shorter than 5, 10 and 30 years, contain a delivery option, and carry their own
+implied financing rate. Here they are stand-ins for rate risk at four points of the curve, not a replay of futures prices.
+
+**Timing.** The curve of day t counts as published on t+1. A decision on Wednesday's curve trades at the close of t+2 and first earns on t+3.
+
+**Size.** The rule gives a direction in DV01 per tenor and a conviction from 0 to 1. The size aims at 10% volatility a year, from the last 60 known days of that same direction. The DV01s,
+added without sign, never exceed 0.30% of capital per basis point (like 3 times capital in a 10-year duration). Positions stay fixed in DV01 between weekly decisions.
+
+**Costs.** Per contract and side: half a tick plus 2 USD of fees. The DV01 per contract is set low, which means more contracts and higher costs. Every change pays,
+and on the first trading day of March, June, September and December the whole position pays two sides for the roll.
+
+| Contract | Half a tick, USD | Fees, USD | DV01 per contract, USD | Cost, bp of yield a side |
+|---|---:|---:|---:|---:|
+| ZT (2 years) | 7.81 (the tick before 2019) | 2 | 35 | 0.280 |
+| ZF (5 years) | 3.91 | 2 | 40 | 0.148 |
+| ZN (10 years) | 7.81 | 2 | 55 | 0.178 |
+| ZB (30 years) | 15.63 | 2 | 100 | 0.176 |
+
+**Candidates: eight, no others.** Returns and carry are in bp per unit of DV01. Lookbacks are trading days.
+
+| Rule | Direction | Why it could work |
+|---|---|---|
+| trend 252d | each tenor: sign of its summed excess return over 252 days, a quarter each | policy moves in long cycles, and investors adjust slowly |
+| trend 63d | the same over 63 days | the same, faster |
+| carry | each tenor: sign of its carry plus roll over three months on an unchanged curve, less financing; a quarter each | the term premium varies, and the curve shows part of it |
+| curve carry 2s10s | +1 DV01 in the tenor with more carry and roll per DV01, -1 in the other | leverage-averse investors overpay for long duration |
+| curve carry 5s30s | the same with 5 and 30 years | the same |
+| butterfly 2-5-10 | body yield less the mean of the wings, as a z-score over 252 days. Body +1 and wings -1/2 each if positive, the reverse if negative; conviction min(1, abs(z)/2) | hedging flows push the middle out of line for a while |
+| butterfly 5-10-30 | the same with 5, 10 and 30 years | the same |
+| trend and carry | mean of the directions of trend 252d and carry | two weakly related reasons |
+
+**Choice.** The highest Sharpe ratio after costs in **training, 1987 to 2009**. Reported with it: each candidate's 95% interval, an interval widened for eight
+tries (Bonferroni), and the best Sharpe ratio expected from eight worthless rules.
+
+**Test.** The chosen rule runs once on **2010 to 24 December 2026**. Verdict from the mean yearly net excess return and its 95% interval (Newey-West, 20 days):
+wholly above zero, supported; wholly below, refuted; otherwise not settled. Nothing is changed afterwards.
+
+**Shown next to it, without a verdict.** The other seven rules; always long (a quarter of the DV01 in each tenor, same sizing); a permanent 2s10s
+steepener. For the chosen rule also: its daily difference from always long with an interval; the halves before and after 4 August 2020, when the bull market in
+bonds ended and the bear market began; costs doubled; and 0.10% a year worse financing on all notional held, long or short.
+
+**Limits known in advance.** Seventeen years give a Sharpe ratio a standard error of about 0.24, so a true ratio of 0.3 would most likely come out as "not settled".
+The four tenors move together, so this is close to one bet. The dates of the bull and bear markets are known to whoever writes this, and the published
+literature on trend and carry includes part of the test period. The fitted curve smooths away the pricing errors of single bonds.
