@@ -27,6 +27,7 @@ QA_BUILD=build python3 tests/tools_tests.py
 python3 -m unittest longterm.tests.test_longterm
 python3 -m unittest rates.tests.test_rates
 python3 -m unittest assetbacked.tests.test_assetbacked
+QA_BUILD=build python3 -m unittest etf.tests.test_etf
 
 step "3/9 hexagon rule (domain/ and application/ include no OS, socket or venue header)"
 python3 tools/check_domain_purity.py
