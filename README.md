@@ -33,6 +33,7 @@ rates/         Treasury curve research: trend, carry and curve-shape rules (Pyth
 assetbacked/   what auto loan and credit card ABS are worth, and what losses they survive (Python); places no orders
 mbs/           agency MBS: model value, rate risk and Treasury hedge (Python); places no orders
 shopwatch/     online shop prices: how much and how long a company's goods are discounted (Python); places no orders
+statements/    a company's situation from its SEC filings, graded, with warnings (Python); says nothing about share prices
 etf/           ETF lead-lag research (Python, fast evaluator in apps/etf_quotes); places no orders
 tests/         unit, recovery and connectivity tests, fault injection, browser test, fuzz/, golden/golden_replay + recorded journal hashes
 tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (which layer may use which),
@@ -309,6 +310,13 @@ python3 -m shopwatch check
 ```
 Collects shop prices through official APIs (your own keys) or pages whose terms and robots.txt allow it, and flags persistent discounting.
 Never run against a real shop, and no claim that the signal makes money: `docs/SHOPWATCH.md`.
+
+```bash
+python3 -m statements analyse TGT
+python3 -m statements compare TGT WMT COST
+```
+A company's situation from its SEC filings: figures, scores, strengths and warnings, each with the filing it comes from, as known on any past
+day (`--as-of`). Warnings are common at healthy companies too, so they are a reason to read the filing, not a forecast: `docs/STATEMENTS.md`.
 
 ```bash
 python3 -m etf run --data data/itch/subsets --binary build/etf_quotes --cache /tmp/etf
