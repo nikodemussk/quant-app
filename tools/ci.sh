@@ -25,6 +25,7 @@ fixdir=$(mktemp -d); ./build/fix_trials "${FIX_TRIALS:-300}" 1 "$fixdir"; rm -rf
 ./build/ouch_trials --trials "${OUCH_TRIALS:-300}"
 QA_BUILD=build python3 tests/tools_tests.py
 python3 -m unittest longterm.tests.test_longterm
+python3 -m unittest rates.tests.test_rates
 
 step "3/9 hexagon rule (domain/ and application/ include no OS, socket or venue header)"
 python3 tools/check_domain_purity.py

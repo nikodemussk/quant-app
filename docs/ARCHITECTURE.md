@@ -6,17 +6,18 @@ that touches a network, a file or a clock at the edge, and dependencies that onl
 
 ## Bounded contexts
 
-Three programs, three models of the world, no shared code. They meet only at the published messages.
+Separate programs, separate models of the world, no shared code. They meet only at the published messages.
 
 | Context | Decides | Time scale | Where |
 |---|---|---|---|
 | **Trading engine** (C++) | what to quote, how much, when to stop | microseconds | `domain/`, `application/`, `adapters/`, `platform/` |
 | **Desk supervision** (Java) | who may change what, firm-wide limits, what the news means for quoting | tenths of a second to minutes | `warm/` |
 | **Long-term research** (Python) | whether a slow rule (weather, trend) is worth a position | days to months | `longterm/` |
+| **Treasury curve research** (Python) | whether a slow rule (trend, carry, curve shape) on Treasuries is worth a position | weeks to months | `rates/` |
 
 - Engine and supervision share `schemas/ipc_messages.hpp`, a published language: `Wire.java` is its Java side, and a
   cross-language test checks every offset. Neither side sees the other's classes.
-- `longterm/` places no orders. Its output is a target position for a person.
+- `longterm/` and `rates/` place no orders. `longterm/` gives a target position for a person; `rates/` only gives evidence.
 
 ## Inside the engine
 

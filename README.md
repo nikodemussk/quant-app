@@ -29,6 +29,7 @@ apps/          simulation/ (a replayed session), backtest, mm_engine, paper_trad
 models/        fitted drift-signal models (leave-one-day-out and all-days)
 warm/          the desk's warm path (Java) and console (React)
 longterm/      long-term research: weather and trend rules on natural gas (Python); places no orders
+rates/         Treasury curve research: trend, carry and curve-shape rules (Python); places no orders
 tests/         unit, recovery and connectivity tests, fault injection, browser test, fuzz/, golden/golden_replay + recorded journal hashes
 tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (which layer may use which),
                fill_attribution.py, fill_state_markouts.py (markout by book state), compare_variants.py,
@@ -270,6 +271,12 @@ python3 -m longterm test
 ```
 A weather rule for natural gas, chosen on 1997 to 2010 and tested once on 2011 to 2024: 0.06% a year, 95% -3.72% to 3.83%. No edge;
 do not trade it. Method and data sources: `docs/LONG_TERM.md`.
+
+```bash
+python3 -m rates test
+```
+Treasury curve rules, one of eight chosen on 1987 to 2009 (63-day trend) and tested once on 2010 to 2026: 3.14% a year after costs,
+95% -1.54% to 7.82%. Not settled; do not trade it. Method: `docs/RATES.md`.
 
 ## Paper trading and exchange sessions (Linux/WSL)
 
