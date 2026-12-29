@@ -53,3 +53,31 @@ Mean net per day:
 - **Rules as before:** each day runs once through `tools/fresh_day.py`; every result is reported; nothing changes in between.
 - **Verdict:** mean daily net and its 95% t interval. Wholly above zero: supported. Wholly below: refuted. Otherwise: not settled.
 - **Expect little certainty.** With three days the interval is 2.5 standard deviations either way.
+
+## Result of the fresh test (29 Dec 2026)
+
+| Day | Net | Without rebate | Names that traded |
+|---|---:|---:|---:|
+| 15 May 2026 | $1,509.22 | -$90.92 | 23 |
+| 18 May 2026 | $2,047.33 | $88.84 | 24 |
+| 12 Jun 2026 | $2,530.04 | $651.73 | 23 |
+| **Mean** | **$2,028.86** | **$216.55** | |
+| **95% t interval** | **$760 to $3,297** | -$746 to $1,179 | |
+
+- **Verdict by the rule above: supported.** The whole interval is above zero, and the prediction ($1,341) lies inside it.
+- **It is thin evidence.** Three days, two of them consecutive trading days. `tools/uncertainty.py` calls no interval trustworthy below
+  10 days, and three winning days out of three happen one time in eight by luck alone.
+- **The profit is the rebate.** Without it the result is not settled. A real fee tier decides whether there is a business here.
+- No kill switch fired. The worst name on any day lost $159 (JD, 15 May). TWTR and ZNGA were missing, as planned.
+- The days are now spent: no further choice may be tested on them.
+
+**Speed, checked after seeing the results** (same settings, net per day):
+
+| Decision to market | 15 May | 18 May | 12 Jun | Mean |
+|---|---:|---:|---:|---:|
+| 50 µs (tested) | $1,509 | $2,047 | $2,530 | $2,029 |
+| 200 µs | $750 | $1,066 | $2,165 | $1,327 |
+| 1 ms | $19 | -$441 | $1,032 | $203 |
+
+**Next.** Paper trading with a live feed and a real fee schedule, same frozen settings, for at least 10 more unseen days. All fills here are
+simulated. Do not trade real money on this result.
