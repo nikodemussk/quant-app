@@ -249,6 +249,8 @@ python3 tools/fresh_day.py data/itch/subsets/YYYYMMDD
 ```
 
 Error bars, break-even grid, PnL breakdown, and one frozen-configuration run per unseen day. See `docs/STATISTICS.md`.
+Unseen days: 2019 to 2021 (7 days) mean $1,177 a day, not settled; December 2025 (8 days) mean -$30,290 a day, refuted.
+Do not trade this configuration (`docs/FRESH_DAYS.md`).
 
 ## Paper trading and exchange sessions (Linux/WSL)
 
