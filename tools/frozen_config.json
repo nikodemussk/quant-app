@@ -1,5 +1,5 @@
 {
- "name": "round 7 desk",
+ "name": "round 8 desk",
  "flags": {
   "--latency-us": "50",
   "--report-latency-us": "25",
@@ -25,15 +25,22 @@
   "--rebate": "0.0020",
   "--take-fee": "0.0030",
   "--sec-fee-per-million": "20.60",
-  "--taf-per-share": "0.000195"
+  "--taf-per-share": "0.000195",
+  "--tape-rebates": "0.0018,0.0018,0.0013",
+  "--tapes": "tools/tapes.csv",
+  "--select": "1",
+  "--select-max-price": "100",
+  "--select-exit-markout": "-0.1",
+  "--max-pos-usd": "50000",
+  "--stop-loss-usd": "250"
  },
  "tape_rebate_usd": {
   "A": 0.0018,
   "B": 0.0018,
   "C": 0.0013
  },
- "predicted_net_usd_per_day": 3777,
- "prediction_source": "docs/BACKTEST_RESULTS.md round 7: 45 names, Nasdaq default rebate, 60 s impact, $11,331 over three days (in sample)",
+ "predicted_net_usd_per_day": 1341,
+ "prediction_source": "docs/ROUND8.md: December 2025, scored with settings chosen on the other eras",
  "symbols": {
   "INTC": "C",
   "CSCO": "C",
