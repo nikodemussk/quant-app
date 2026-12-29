@@ -63,3 +63,30 @@ bonds ended and the bear market began; costs doubled; and 0.10% a year worse fin
 **Limits known in advance.** Seventeen years give a Sharpe ratio a standard error of about 0.24, so a true ratio of 0.3 would most likely come out as "not settled".
 The four tenors move together, so this is close to one bet. The dates of the bull and bear markets are known to whoever writes this, and the published
 literature on trend and carry includes part of the test period. The fitted curve smooths away the pricing errors of single bonds.
+
+## Results
+
+**Data check.** Both conditions hold: the two sets of returns agree on ups and downs, and over the years.
+
+| Tenor | Correlation | Mean gap a year | Days |
+|---|---:|---:|---:|
+| 2 years | 0.962 | -0.09% | 10,255 |
+| 5 years | 0.985 | +0.01% | 10,255 |
+| 10 years | 0.980 | +0.27% | 10,255 |
+| 30 years | 0.961 | +0.09% | 8,573 |
+
+**Training, 1987 to 2009** (5,734 days, after costs). The 63-day trend scored best, but weakly.
+
+| Candidate | Return a year | 95% interval | Interval for 8 tries | Sharpe |
+|---|---:|---:|---:|---:|
+| trend 252d | 2.87% | -1.83% to 7.56% | -3.69% to 9.42% | 0.28 |
+| **trend 63d** | **3.80%** | -0.62% to 8.22% | -2.36% to 9.97% | **0.37** |
+| carry | 1.26% | -3.48% to 5.99% | -5.34% to 7.86% | 0.12 |
+| curve carry 2s10s | -1.46% | -4.81% to 1.90% | -6.14% to 3.23% | -0.19 |
+| curve carry 5s30s | -1.19% | -4.49% to 2.10% | -5.79% to 3.40% | -0.16 |
+| butterfly 2-5-10 | -0.44% | -1.08% to 0.20% | -1.33% to 0.45% | -0.25 |
+| butterfly 5-10-30 | 0.16% | -0.91% to 1.22% | -1.33% to 1.64% | 0.07 |
+| trend and carry | 3.09% | -1.00% to 7.19% | -2.61% to 8.80% | 0.34 |
+| always long (comparison) | 5.46% | 0.72% to 10.20% | | 0.52 |
+
+The best of eight independent worthless rules would be expected to show 0.30, so 0.37 is little evidence. No rule beat simply being long.
