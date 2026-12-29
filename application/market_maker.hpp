@@ -57,6 +57,12 @@ struct MarketMakerConfig {
     // journals were made that way; every engine that trades must switch it on.
     bool strict_pull{false};
     SelectionPolicy selection;                 // live symbol selection
+    // Position limit in money, 0 = off: the share limit becomes this much divided by the price, never above
+    // quote.max_position, re-sized when the price has moved the limit by a tenth. Less than one lot: do not open.
+    double max_position_usd{0.0};
+    // Daily loss at which this name stops for the day, 0 = off. Unlike the kill switch it keeps working the side
+    // that reduces the position. Measured after fees, on every fill and every timer.
+    double stop_loss_usd{0.0};
     Qty hedge_max_position{};                  // shares this instrument may hold as the index hedge (0 = never a hedge)
 };
 
@@ -74,6 +80,9 @@ public:
         bid2_.side = Side::Buy;
         ask2_.side = Side::Sell;
         coeffs_ = compute_coefficients(cfg_.quote, cfg_.initial_var_per_sec, cfg_.tick);
+        share_limit_ = cfg_.quote.max_position;
+        share_qty_ = cfg_.quote.quote_qty;
+        size_blocked_ = cfg_.max_position_usd > 0;  // nothing is opened before the first sizing
     }
 
     // ---- driving port: market data -------------------------------------------------
@@ -125,7 +134,7 @@ public:
         }
         if (!fair_.valid || caution_ >= 2) { pull_quotes(ts); return; }
         const bool toxic = toxicity_.update(ts, mid(others));
-        const bool unwinding = !selector_.on();
+        const bool unwinding = !selector_.on() || stopped_ || size_blocked_;
         const std::int64_t held = quote_position();
         // Portfolio skew: lean against the book's net exposure, not only this name's inventory.
         const std::int64_t lim = cfg_.quote.max_position.v / 2;
@@ -240,6 +249,7 @@ public:
                 if (next != o->state) apply(*o, next, r);
                 journal_.record({r.ts, JournalKind::Fill, o->side, static_cast<std::uint8_t>(taker), r.id, r.price, r.qty});
                 check_loss_limit(r.ts);
+                check_stop_loss();
                 break;
             }
             case ExecType::Cancelled: apply(*o, OrderState::Cancelled, r); break;
@@ -258,6 +268,8 @@ public:
             if (t.two_sided() && !t.crossed())
                 (void)selector_.observe(ts, static_cast<double>((t.ask - t.bid).v) / tick, 0.5 * static_cast<double>(t.bid_qty.v + t.ask_qty.v), mid(t), tick);
         }
+        size_by_money();
+        check_stop_loss();
         coeffs_ = compute_coefficients(cfg_.quote, vol_.variance_per_second(), cfg_.tick);
         dirty_ = true;
     }
@@ -272,6 +284,8 @@ public:
     // never sees half a change; the next book update re-quotes under the new policy.
     void set_quote_policy(const QuotePolicy& p, Timestamp ts) noexcept {
         cfg_.quote = p;
+        share_limit_ = p.max_position;
+        share_qty_ = p.quote_qty;
         quoter_ = Quoter(p);
         quoter_.set_tick(cfg_.tick);
         quoter_.set_fees(quote_fees());
@@ -456,6 +470,8 @@ public:
     [[nodiscard]] std::int64_t queue_holds() const noexcept { return queue_holds_; }
     [[nodiscard]] std::int64_t queue_gated() const noexcept { return queue_gated_; }
     [[nodiscard]] const NameSelector& selector() const noexcept { return selector_; }
+    [[nodiscard]] bool stopped_for_the_day() const noexcept { return stopped_; }
+    [[nodiscard]] Qty position_limit() const noexcept { return cfg_.quote.max_position; }
 
 private:
     [[nodiscard]] bool may_quote() const noexcept { return enabled_ && feed_ok_ && caution_ < 2 && !risk_.kill_switch().tripped(); }
@@ -663,6 +679,27 @@ private:
         journal_.record({ts, JournalKind::RiskBreach, side, static_cast<std::uint8_t>(v), {}, {}, {}});
     }
 
+    void size_by_money() noexcept {
+        if (cfg_.max_position_usd <= 0 || !fair_.valid || fair_.price <= 0) return;
+        const std::int64_t lot = cfg_.risk.lot.v;
+        const double shares = cfg_.max_position_usd * 10'000.0 / fair_.price;
+        const std::int64_t want = std::min(share_limit_.v, static_cast<std::int64_t>(std::min(shares, 1e12)) / lot * lot);
+        const std::int64_t have = size_blocked_ ? 0 : cfg_.quote.max_position.v;
+        if (want == have || (want > 0 && have > 0 && 10 * std::llabs(want - have) < have)) return;
+        size_blocked_ = want == 0;  // the old limit stays in force for the side that reduces
+        if (size_blocked_) return;
+        cfg_.quote.max_position = Qty{want};
+        cfg_.quote.quote_qty = std::min(share_qty_, Qty{want});
+        quoter_ = Quoter(cfg_.quote);
+        quoter_.set_tick(cfg_.tick);
+        quoter_.set_fees(quote_fees());
+    }
+
+    void check_stop_loss() noexcept {
+        if (stopped_ || cfg_.stop_loss_usd <= 0 || !fair_.valid) return;
+        if (position_.net_pnl_usd(fair_.price) < -cfg_.stop_loss_usd) stopped_ = dirty_ = true;
+    }
+
     void check_loss_limit(Timestamp ts) noexcept {
         if (!fair_.valid) return;
         if (position_.net_pnl_usd(fair_.price) < -cfg_.max_loss_usd) trip_kill_switch(ts);
@@ -724,6 +761,8 @@ private:
     bool enabled_{true};
     bool feed_ok_{true};
     bool dirty_{true};
+    bool stopped_{false}, size_blocked_{false};
+    Qty share_limit_{}, share_qty_{};
     BookTop last_top_{};
     std::int64_t risk_rejects_{0};
     std::int64_t throttled_{0};

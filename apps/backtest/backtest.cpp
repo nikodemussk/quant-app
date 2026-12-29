@@ -390,6 +390,9 @@ int main(int argc, char** argv) {
     base.mm.selection.exit_markout_ticks = std::stod(get("--select-exit-markout", "-0.1"));
     base.mm.selection.min_fills = std::stoi(get("--select-min-fills", "50"));
     base.mm.selection.cooloff_ns = static_cast<std::int64_t>(std::stod(get("--select-cooloff-s", "900")) * 1e9);
+    base.mm.selection.max_price = std::stod(get("--select-max-price", "0")) * 1e4;
+    base.mm.max_position_usd = std::stod(get("--max-pos-usd", "0"));
+    base.mm.stop_loss_usd = std::stod(get("--stop-loss-usd", "0"));
     const auto& sel = base.mm.selection;
     if (sel.enter_spread_ticks > sel.exit_spread_ticks || sel.enter_depth < sel.exit_depth || sel.min_fills < 1 || sel.min_fills > 256) {
         std::fprintf(stderr, "--select: entry limits must be at least as strict as exit limits, and min fills 1..256\n");

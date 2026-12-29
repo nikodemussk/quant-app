@@ -188,6 +188,65 @@ TEST(NameSelector, HysteresisCoolOffAndMarkouts) {
     EXPECT_FALSE(at(306, 1.0));  // bought 100100, now 100050, +20 rebate: -0.3 ticks a share
 }
 
+TEST(NameSelector, PriceLimit) {
+    SelectionPolicy p;
+    p.enabled = true; p.cooloff_ns = 10 * kNsPerSec; p.warmup_ns = kNsPerSec; p.max_price = 500'000;  // $50
+    NameSelector s(p);
+    auto at = [&](std::int64_t sec, double mid) { return s.observe(Timestamp{sec * kNsPerSec}, 1.0, 1000, mid, 100); };
+    EXPECT_FALSE(at(1, 400'000));
+    EXPECT_TRUE(at(3, 400'000));
+    EXPECT_TRUE(at(4, 499'000));   // under the limit: stays
+    EXPECT_FALSE(at(5, 500'100));
+    EXPECT_FALSE(at(30, 499'000)); // cooled off, but not 5% below
+    EXPECT_TRUE(at(31, 470'000));
+}
+
+TEST(MoneySizing, LimitFollowsThePrice) {
+    auto c = Rig::config();
+    c.max_position_usd = 5'000;  // the rig trades around $10: 500 shares
+    Rig r(c);
+    r.mm.on_book_changed(us(1'000));
+    EXPECT_TRUE(r.mm.bid().free());  // not sized yet
+    r.mm.on_timer(us(2'000));
+    EXPECT_EQ(r.mm.position_limit().v, 400);  // $10.005: 499 shares, whole lots only
+    for (int i = 0; i < 20; ++i) {  // sell through every price our bid could stand at, again and again
+        r.mm.on_book_changed(us(10'000 + i * 10'000));
+        r.run(us(10'100 + i * 10'000));
+        r.trade(Side::Buy, kBid - 1'000, 200, us(10'200 + i * 10'000));
+    }
+    EXPECT_EQ(r.mm.position().shares().v, 400);
+}
+
+TEST(MoneySizing, LessThanOneLotNeverOpens) {
+    auto c = Rig::config();
+    c.max_position_usd = 900;
+    Rig r(c);
+    r.mm.on_book_changed(us(1'000));
+    r.mm.on_timer(us(2'000));
+    r.mm.on_book_changed(us(3'000));
+    EXPECT_TRUE(r.mm.bid().free() && r.mm.ask().free());
+}
+
+TEST(StopLoss, StopsAddingButStillReduces) {
+    auto c = Rig::config();
+    c.stop_loss_usd = 5;
+    Rig r(c);
+    ASSERT_EQ(r.buy(us(1'000)), 200);
+    EXPECT_FALSE(r.mm.stopped_for_the_day());
+    r.level(Side::Buy, kBid, 0);
+    r.level(Side::Sell, kAsk, 0);
+    r.level(Side::Buy, kBid - 1'000, 1000);  // ten cents lower: about $20 lost
+    r.level(Side::Sell, kAsk - 1'000, 1000);
+    r.mm.on_book_changed(us(5'000));
+    r.mm.on_timer(us(6'000));
+    EXPECT_TRUE(r.mm.stopped_for_the_day());
+    EXPECT_FALSE(r.mm.killed());
+    for (int i = 7; i < 12; ++i) { r.mm.on_book_changed(us(i * 1'000)); r.mm.on_timer(us(i * 1'000 + 500)); r.run(us(i * 1'000 + 900)); }
+    EXPECT_FALSE(r.mm.bid().working());
+    ASSERT_TRUE(r.mm.ask().working());
+    EXPECT_EQ(r.mm.ask().leaves.v, 200);
+}
+
 TEST(NameSelector, UnselectedNameOnlyUnwinds) {
     auto c = Rig::config();
     c.selection.enabled = true;
