@@ -9,6 +9,10 @@ from .application import research
 from .domain.study import HORIZONS_MS, LATENCIES_US, PAIRS
 
 
+# Here a negative worth is what the signal is for.
+MARKS = {"refuted": "marks losing fills", "supported": "marks good fills", "not settled": "not settled"}
+
+
 def interval(e, unit="{:,.2f}"):
     return f"{unit.format(e.mean)} | {unit.format(e.low)} to {unit.format(e.high)}"
 
@@ -58,7 +62,7 @@ def report(results):
 
     table("Pair", "Pull when", "Early, USD a day", "Later, USD a day", "95% interval", "Verdict", "Share of volume", "Cents a share, pulled", "Cents a share, all")
     for pair, (t, shares, everything, worth) in research.pulled_quotes(results).items():
-        print(f"| {pair.name} | {t.choice.window_ms} ms, {t.choice.ticks:g} tick | {t.training:,.0f} | {interval(t.evidence, '{:,.0f}')} | {t.evidence.verdict} | "
+        print(f"| {pair.name} | {t.choice.window_ms} ms, {t.choice.ticks:g} tick | {t.training:,.0f} | {interval(t.evidence, '{:,.0f}')} | {MARKS[t.evidence.verdict]} | "
               f"{shares / everything:.2%} | {sum(t.daily) / max(1, shares) * 100:.3f} | {worth / everything * 100:.3f} |")
     assert len(cells) == len(PAIRS) * len(LATENCIES_US) and len(found) == 2 * len(PAIRS) * len(HORIZONS_MS)
 
