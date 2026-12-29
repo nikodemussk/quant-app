@@ -19,6 +19,7 @@ tape with the engine's ITCH reader and order book). They meet only at the publis
 | **Agency MBS research** (Python) | what a mortgage pass-through is worth, how it moves, and what a Treasury hedge leaves over | days to months | `mbs/` |
 | **Shop price watch** (Python) | whether a company's goods are discounted more, and for longer, than a year ago | days to quarters | `shopwatch/` |
 | **Company statements** (Python) | what a company's own filings say about its situation, as known on a given day | quarters to years | `statements/` |
+| **Retail discount research** (Python) | whether discounts foretell falling margins, profits and share prices of shops | quarters to a year | `retail/` |
 | **ETF research** (Python, fast evaluator in C++) | whether related funds lag each other enough to trade | milliseconds to a minute | `etf/`, `apps/etf_quotes/` |
 
 - Engine and supervision share `schemas/ipc_messages.hpp`, a published language: `Wire.java` is its Java side, and a
@@ -29,6 +30,7 @@ tape with the engine's ITCH reader and order book). They meet only at the publis
 - `etf/` is simulation only.
 - `shopwatch/` places no orders. Its signal is an untested hypothesis with a pre-registered plan.
 - `statements/` places no orders and says nothing about share prices.
+- `retail/` places no orders; its watch list is for reading.
 
 ## Inside the engine
 
