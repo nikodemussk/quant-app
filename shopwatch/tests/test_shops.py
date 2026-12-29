@@ -428,7 +428,7 @@ class WholeProgram(Base):
 
     def test_secrets_never_show(self):
         self.env = {"QA_SHOP_BESTBUY_API_KEY": KEY, "QA_SHOP_EBAY_CLIENT_ID": KEY + "2", "QA_SHOP_EBAY_CLIENT_SECRET": SECRET}
-        extra = "[sources.bestbuy]\nterms_checked = 2028-12-01\n[sources.ebay]\nterms_checked = 2028-12-01"
+        extra = "[sources.bestbuy]\nterms_checked = 2028-12-01\n[sources.ebay]\nterms_checked = 2028-12-01\nwritten_permission = \"test\""
         product = '[[companies.products]]\nkey = "x"\nrole = "own"\nebay = "v1|100000000001|0"\nbestbuy = "1"\n'
         (self.data / "config.toml").write_text(config(extra=extra) + product, encoding="utf-8")
         self.route("api.bestbuy.com", "/v1/products(sku%20in(1))", reply({"m": KEY}, 403))

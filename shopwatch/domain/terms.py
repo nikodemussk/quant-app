@@ -10,7 +10,7 @@ class Terms:
 
 
 SOURCES = {
-    "ebay": Terms(24, must_check="the API licence allows only short-lived copies, forbids modelling prices of eBay listings, "
+    "ebay": Terms(24, needs_approval=True, must_check="the API licence allows only short-lived copies, forbids modelling prices of eBay listings, "
                                  "and may need eBay's consent for statistics"),
     "bestbuy": Terms(72, must_check="no copies beyond 72 hours, no derivative works, no use for a third party"),
     "amazon": Terms(24, needs_approval=True, must_check="the licence forbids aggregating or analysing its content without Amazon's prior written approval"),

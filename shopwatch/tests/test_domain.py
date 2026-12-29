@@ -205,5 +205,12 @@ class Plan(unittest.TestCase):
         self.assertEqual(power.verdict([0.1, -0.1, 0.2, -0.2])[3], "not settled")
 
 
+
+class Permission(unittest.TestCase):
+    def test_shops_whose_terms_may_forbid_this_need_a_written_yes(self):
+        from shopwatch.domain.terms import SOURCES
+        self.assertEqual({"ebay", "amazon"}, {name for name, terms in SOURCES.items() if terms.needs_approval})
+
+
 if __name__ == "__main__":
     unittest.main()

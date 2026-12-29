@@ -61,7 +61,7 @@ The tool asks for the date on which you did.
 
 | Source | Needs | State |
 |---|---|---|
-| eBay Browse API | `QA_SHOP_EBAY_CLIENT_ID`, `QA_SHOP_EBAY_CLIENT_SECRET`; production use of the Buy APIs may need eBay's approval | written, never run against eBay |
+| eBay Browse API | `QA_SHOP_EBAY_CLIENT_ID`, `QA_SHOP_EBAY_CLIENT_SECRET`; production use of the Buy APIs may need eBay's approval; **and eBay's written approval of this use**, because its licence leaves it open | written, never run against eBay |
 | Best Buy Products API | `QA_SHOP_BESTBUY_API_KEY` | written, never run against Best Buy |
 | Amazon Creators API | `QA_SHOP_AMAZON_CREDENTIAL_ID`, `_CREDENTIAL_SECRET`, `_PARTNER_TAG`, **and Amazon's written approval of this use** | written, never run against Amazon |
 | Shop pages you configure | terms you have read, and a robots.txt that allows it | written, never run against a real shop |

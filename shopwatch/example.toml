@@ -8,11 +8,11 @@ example = true
 [sources.bestbuy]
 terms_checked = 2026-12-29   # the day YOU read https://developer.bestbuy.com/legal
 
-[sources.ebay]
-terms_checked = 2026-12-29   # https://developer.ebay.com/join/api-license-agreement
-marketplace = "EBAY_US"
-
-# Amazon forbids analysing its content without prior written approval, so this source also needs:
+# Amazon forbids analysing its content without prior written approval, and eBay's licence may not allow it. Both need the shop's answer:
+# [sources.ebay]
+# terms_checked = 2026-12-29   # https://developer.ebay.com/join/api-license-agreement
+# marketplace = "EBAY_US"
+# written_permission = "who at eBay approved this use, and when"
 # [sources.amazon]
 # terms_checked = 2026-12-29
 # written_permission = "who at Amazon approved this use, and when"
