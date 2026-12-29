@@ -1,6 +1,7 @@
 package com.quantapp.warm.ingest;
 
 import com.quantapp.warm.ingest.InfoEvent.Kind;
+import com.quantapp.warm.ingest.social.AttentionMonitor;
 
 import java.util.*;
 
@@ -18,6 +19,7 @@ import java.util.*;
  *   material headline                    caution 5 min
  *   4 or more headlines in 10 minutes    caution 10 min
  *   central-bank / regulator release     all symbols, caution 3 min
+ *   burst of social posts                caution 10 min (how much is said counts, what is said does not)
  *   scheduled event (calendar)           the level and window the calendar gives
  * Headlines and filings older than five minutes open nothing: by then the price has them.
  * Optional and off by default: a fair-value bias from recent headline sentiment (it is not validated).
@@ -29,6 +31,7 @@ public final class EventRules {
     private final double biasTicksPerUnitSentiment;
     private final Map<String, Window> windows = new LinkedHashMap<>();
     private final Map<String, ArrayDeque<long[]>> headlines = new HashMap<>();  // symbol -> {time, sentiment x 1000}
+    private final AttentionMonitor attention = new AttentionMonitor();
     private final Map<String, int[]> lastLevel = new HashMap<>();
     private final Map<String, Double> lastBias = new HashMap<>();
 
@@ -64,6 +67,10 @@ public final class EventRules {
                 if (e.material()) open("news:" + e.id(), s, 1, nowMs + 5 * 60_000L, e.headline(), nowMs);
                 long recent = q.stream().filter(x -> x[0] >= nowMs - 10 * 60_000L).count();
                 if (recent >= 4) open("burst:" + s, s, 1, nowMs + 10 * 60_000L, recent + " headlines in 10 minutes", nowMs);
+            }
+            case SOCIAL -> {
+                if (attention.onPost(s, e.headline(), e.publishedMs(), nowMs))
+                    open("social:" + s, s, 1, nowMs + 10 * 60_000L, "burst of social posts", nowMs);
             }
             case MACRO, EARNINGS -> {
                 int level = 1;
