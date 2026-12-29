@@ -25,6 +25,7 @@ step "2/9 unit tests"
 fixdir=$(mktemp -d); ./build/fix_trials "${FIX_TRIALS:-300}" 1 "$fixdir"; rm -rf "$fixdir"
 ./build/ouch_trials --trials "${OUCH_TRIALS:-300}"
 QA_BUILD=build python3 tests/tools_tests.py
+python3 tests/test_profit_levers.py
 python3 -m unittest longterm.tests.test_longterm
 python3 -m unittest rates.tests.test_rates
 python3 -m unittest assetbacked.tests.test_assetbacked

@@ -42,7 +42,8 @@ Mean net per day:
 - **Choice:** under $100 with the fill rule. Leaving out any one era, the other two choose the same setting.
 - **Go:** the left-out December 2025 score is $1,341 a day (95% t interval $936 to $1,745, eight days). All 18 days are positive.
 - **Do not read these intervals as proof.** The idea itself came from looking at these days.
-- **Rebates still matter.** Without any, the mean is $403 (2019 to 2020), $2,070 (2021) and $255 (Dec 2025) a day.
+- **Rebates still matter.** Without any, the mean is -$504 (2019 to 2020), $1,297 (2021) and -$354 (Dec 2025) a day. (Corrected on 29 Dec 2026:
+  the first version said $403, $2,070 and $255, which left out the SEC and FINRA sale fees.)
 - **Speed matters.** On six of the days (every third): 200 µs keeps every day positive, at 26% to 71% of the 50 µs result; at 1 ms four of six lose. A five
   times longer impact half-life changes little.
 

@@ -36,6 +36,7 @@ etf/           ETF lead-lag research (Python, fast evaluator in apps/etf_quotes)
 tests/         unit, recovery and connectivity tests, fault injection, browser test, fuzz/, golden/golden_replay + recorded journal hashes
 tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (which layer may use which),
                fill_attribution.py, fill_state_markouts.py (markout by book state), compare_variants.py,
+               profit_levers.py (what better fees, speed or size would be worth; docs/PROFIT_LEVERS.md),
                cv_signal.py (leave-one-day-out grid), nested_symbol_select.py (per-name selection)
 docs/          ARCHITECTURE.md: contexts, layers and rules. BACKTEST_RESULTS.md: every result so far, with method and caveats
 bin/windows/   prebuilt backtest.exe, bench.exe, signal_research.exe, synth_gen.exe for this PC (Kaby Lake, AVX2)

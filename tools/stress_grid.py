@@ -7,7 +7,7 @@
 
 Only latency and impact change what gets filled, so only those are replayed. Rebate, taker fee and regulatory fees do
 not reach any quoting decision in the default configuration, so they are priced from the fill ledger, exactly. Flags that
-break that (--edge-gate 1, --toxicity 1) and runs near the engine's loss stop are refused. `--verify 1` proves it by replaying two
+break that (--edge-gate, --toxicity, --select, --stop-loss-usd) and runs near the engine's loss stop are refused. `--verify 1` proves it by replaying two
 corners of the grid with the real fees.
 
 --data is a folder of <SYM>_ITCH50.bin files for one day; repeat it to add days (results are summed).
@@ -64,9 +64,9 @@ def main():
     a = ap.parse_args()
     extra = shlex.split(a.extra)
     kv = dict(zip(extra[::2], extra[1::2]))
-    for flag in ("--edge-gate", "--toxicity"):
+    for flag in ("--edge-gate", "--toxicity", "--select", "--stop-loss-usd"):
         if kv.get(flag, "0") != "0":
-            sys.exit(f"{flag} makes quotes depend on the rebate, so fees cannot be priced after the fact")
+            sys.exit(f"{flag} makes trading depend on the rebate, so fees cannot be priced after the fact")
     for flag in ("--rebate", "--take-fee", "--sec-fee-per-million", "--taf-per-share", "--latency-us", "--sweep-latency",
                  "--impact-half-life-s", "--itch", "--dir", "--portfolio", "--out", "--symbols"):
         if flag in kv:
