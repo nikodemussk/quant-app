@@ -30,9 +30,9 @@ tape with the engine's ITCH reader and order book). They meet only at the publis
 
 | Layer | Contents | May depend on |
 |---|---|---|
-| `domain/` | order book, fair value, quoter, quote restrictions, name selection, orders, position, risk | itself |
+| `domain/` | order book, fair value, quoter, quote restrictions, name selection, orders, position, risk, futures contract specifications | itself |
 | `application/` | the market-making and portfolio use cases, and the ports they need | `domain/` |
-| `adapters/` | ITCH, MoldUDP64, FIX, OUCH, the simulated venue, journals | the two above |
+| `adapters/` | ITCH, CME order-by-order files (DBN), MoldUDP64, FIX, OUCH, the simulated venue, journals | the two above |
 | `apps/` | programs that connect the parts. `apps/simulation/` is the replayed session several of them share | everything |
 
 How a quote is decided, in `application/market_maker.hpp`: estimate fair value; stop if killed, off or paused; ask the quoter;

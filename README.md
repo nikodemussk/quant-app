@@ -20,12 +20,12 @@ invented, so its PnL means nothing (`docs/SYNTHETIC_MARKET.md`). `run_demo.ps1` 
 ## Layout
 
 ```
-domain/        pure C++: shared kernel, order book, L3 order store, fair value, quoter, risk, orders, position
+domain/        pure C++: shared kernel, order book, L3 order store, fair value, quoter, risk, orders, position, futures contract specifications
 application/   ports (C++20 concepts) and the MarketMaker use case
-adapters/      inbound: itch/ (ITCH 5.0 book builder, event source, .gz reader), lobster/
+adapters/      inbound: itch/ (ITCH 5.0 book builder, event source, .gz reader), lobster/, cme/ (Databento DBN order-by-order files)
                outbound: ouch/ (OUCH 4.2), sim_venue/, journal/
 platform/      TSC clock, SPSC ring, CPU pinning (Windows and Linux)
-apps/          simulation/ (a replayed session), backtest, mm_engine, paper_trader, bench, synth_gen, itch_extract, research/signal_research, pcap_tools/ (composition roots)
+apps/          simulation/ (a replayed session), backtest, futures_backtest, synth (made-up futures days), mm_engine, paper_trader, bench, synth_gen, itch_extract, research/signal_research, pcap_tools/ (composition roots)
 models/        fitted drift-signal models (leave-one-day-out and all-days)
 warm/          the desk's warm path (Java) and console (React)
 longterm/      long-term research: weather and trend rules on natural gas (Python); places no orders
@@ -266,6 +266,15 @@ Error bars, break-even grid, PnL breakdown, and one frozen-configuration run per
 Unseen days: 2019 to 2021 (7 days) mean $1,177 a day, not settled; December 2025 (8 days) mean -$30,290 a day, refuted.
 Do not trade that configuration (round 7, `docs/FRESH_DAYS.md`). Its successor, round 8, earned a simulated $2,029 a day on
 three unseen days of 2026 (95% $760 to $3,297), nearly all of it exchange rebate: promising, thin, not ready for real money (`docs/ROUND8.md`).
+
+## Treasury and mortgage futures
+
+```bash
+./build/synth_futures day.dbn --futures ZNH6        # a made-up day to try it on
+./build/futures_backtest --dbn day.dbn --futures ZNH6
+```
+Replays a Databento `mbo` file for ZT, ZF, ZN, TN, ZB, UB or a UMBS TBA contract through the same market maker. Tested on made-up data
+only: no result on real futures data exists, so nothing is known about its profit. Formats, fees and what is unverified: `docs/FUTURES.md`.
 
 ## Long-term research
 
