@@ -14,7 +14,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAY_INCLUDE = {"domain": ("domain/",), "application": ("domain/", "application/")}
 FORBIDDEN_SYSTEM = {"windows.h", "pthread.h", "sched.h", "sys/socket.h", "unistd.h", "intrin.h", "x86intrin.h"}
-PYTHON_CONTEXTS = ("longterm", "rates", "assetbacked", "etf")  # separate research contexts; none may use another
+PYTHON_CONTEXTS = ("longterm", "rates", "assetbacked", "etf", "mbs")  # separate research contexts; none may use another
 PURE_MODULES = {"bisect", "collections", "dataclasses", "datetime", "math", "statistics", "typing"}
 MAY_IMPORT = {"domain": {"domain"}, "application": {"domain", "application"}}
 WARM = ROOT / "warm/src/main/java/com/quantapp/warm"

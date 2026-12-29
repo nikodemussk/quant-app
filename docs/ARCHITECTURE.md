@@ -6,7 +6,8 @@ that touches a network, a file or a clock at the edge, and dependencies that onl
 
 ## Bounded contexts
 
-Separate programs, separate models of the world, no shared code, except that `apps/etf_quotes` reads the tape with the engine's ITCH reader and order book. They meet only at the published messages.
+Separate programs, separate models of the world, no shared code (except that `apps/etf_quotes` reads the
+tape with the engine's ITCH reader and order book). They meet only at the published messages.
 
 | Context | Decides | Time scale | Where |
 |---|---|---|---|
@@ -15,12 +16,15 @@ Separate programs, separate models of the world, no shared code, except that `ap
 | **Long-term research** (Python) | whether a slow rule (weather, trend) is worth a position | days to months | `longterm/` |
 | **Treasury curve research** (Python) | whether a slow rule (trend, carry, curve shape) on Treasuries is worth a position | weeks to months | `rates/` |
 | **Asset-backed research** (Python) | what an auto loan or credit card note is worth, and what losses it survives | months to years | `assetbacked/` |
+| **Agency MBS research** (Python) | what a mortgage pass-through is worth, how it moves, and what a Treasury hedge leaves over | days to months | `mbs/` |
 | **ETF research** (Python, fast evaluator in C++) | whether related funds lag each other enough to trade | milliseconds to a minute | `etf/`, `apps/etf_quotes/` |
 
 - Engine and supervision share `schemas/ipc_messages.hpp`, a published language: `Wire.java` is its Java side, and a
   cross-language test checks every offset. Neither side sees the other's classes.
 - `longterm/` and `rates/` place no orders. `longterm/` gives a target position for a person; `rates/` only gives evidence.
 - `assetbacked/` places no orders. ABS have no public order book, so the market maker cannot trade them.
+- `mbs/` places no orders and uses no mortgage prices: its values are model values.
+- `etf/` is simulation only.
 
 ## Inside the engine
 
