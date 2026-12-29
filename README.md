@@ -30,6 +30,7 @@ models/        fitted drift-signal models (leave-one-day-out and all-days)
 warm/          the desk's warm path (Java) and console (React)
 longterm/      long-term research: weather and trend rules on natural gas (Python); places no orders
 rates/         Treasury curve research: trend, carry and curve-shape rules (Python); places no orders
+assetbacked/   what auto loan and credit card ABS are worth, and what losses they survive (Python); places no orders
 tests/         unit, recovery and connectivity tests, fault injection, browser test, fuzz/, golden/golden_replay + recorded journal hashes
 tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (which layer may use which),
                fill_attribution.py, fill_state_markouts.py (markout by book state), compare_variants.py,
@@ -277,6 +278,12 @@ python3 -m rates test
 ```
 Treasury curve rules, one of eight chosen on 1987 to 2009 (63-day trend) and tested once on 2010 to 2026: 3.14% a year after costs,
 95% -1.54% to 7.82%. Not settled; do not trade it. Method: `docs/RATES.md`.
+
+```bash
+python3 -m assetbacked value
+```
+Values example auto loan and card deals under loss scenarios. The deals and most inputs are assumed, and there are no free ABS prices, so
+nothing here tests a profit. Method, sources and the charge-off study: `docs/ABS.md`.
 
 ## Paper trading and exchange sessions (Linux/WSL)
 
