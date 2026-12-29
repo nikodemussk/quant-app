@@ -44,7 +44,8 @@ this for any rebate per tape, fee rates, clearing cost, fixed costs and live hai
 ### Fresh days
 
 Since run on seven unseen days from 2019 to 2021: mean $1,177 a day, 95% interval -$888 to $3,242, so the edge is not settled and the
-$3,777 a day found here was too high. See [FRESH_DAYS.md](FRESH_DAYS.md). The configuration is still frozen.
+$3,777 a day found here was too high. On eight days of December 2025 it lost $30,290 a day on average, every day: the edge does not
+carry over. See [FRESH_DAYS.md](FRESH_DAYS.md).
 
 ## Round 6 (14 Nov 2026): what did not work, and 35 more names
 

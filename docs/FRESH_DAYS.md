@@ -52,3 +52,35 @@ $11,318.18 in total, against $11,331 published (0.1% less).
   2019, but the plan did not ask that question. The t interval also assumes the days are independent draws from one market, which
   such a trend would contradict.
 - No kill switch fired.
+
+## Secondary test, December 2025: refuted
+
+43 names (TWTR and ZNGA no longer listed).
+
+| Day | Net | Trading only, no fees or rebates | Net without any rebate | Names losing, of 43 |
+|---|---:|---:|---:|---:|
+| 8 Dec 2025 | -$20,120.33 | -$15,399 | -$28,940 | 21 |
+| 9 Dec 2025 | -$11,732.75 | -$9,450 | -$19,242 | 23 |
+| 10 Dec 2025 | -$33,421.10 | -$25,178 | -$46,184 | 22 |
+| 11 Dec 2025 | -$27,327.38 | -$19,741 | -$38,665 | 20 |
+| 12 Dec 2025 | -$46,714.38 | -$33,783 | -$60,748 | 19 |
+| 16 Dec 2025 | -$35,052.49 | -$27,570 | -$46,275 | 21 |
+| 17 Dec 2025 | -$34,804.98 | -$23,505 | -$47,510 | 20 |
+| 18 Dec 2025 | -$33,146.22 | -$17,023 | -$45,761 | 23 |
+| **Mean** | **-$30,289.95** | **-$21,456** | **-$41,666** | |
+| **95% t interval** | **-$39,157 to -$21,423** | -$27,861 to -$15,051 | -$52,290 to -$31,041 | |
+
+- **Verdict by the rule above: refuted.** The whole interval is below zero and all eight days lose. The 2019 edge does not carry over.
+- **Fees are not the cause.** The desk loses before any fee: prices move against its fills by 1.4 to 1.55 times the spread it earns.
+- **The largest single loss is QQQ**, -$16,302 a day on average, 54% of the total. Without it the mean is still -$13,988 a day
+  (-$18,443 to -$9,533). This split was made after seeing the results.
+- About half the names (21 of 43) made money on average. Keeping only those now would be choosing after the fact; such a list would
+  need new unseen days.
+- No kill switch fired, although the losses are several times the predicted profit.
+- Limits: the eight days fall within two weeks of one month, so they describe that market, not every recent one. Order size and
+  position limits are fixed in shares, so higher share prices mean more money at risk than in 2019. In QQQ on 12 Dec the simulated
+  desk traded about 9% of the market volume in the data, where the simulated fills are least trustworthy.
+
+## Conclusion
+
+Do not trade this configuration. A next version has to be designed on days already used, frozen, and tested on the unopened 2026 files.
