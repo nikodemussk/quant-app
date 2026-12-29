@@ -16,7 +16,10 @@ from .application import panel, study, universe, watch
 from .domain.trading import CANDIDATES
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERDICT = "The study behind this list has not been run yet."
+VERDICT = """What the study says about this list (docs/RETAIL.md):
+  supported     more excess inventory means a lower gross margin next quarter: it fell in 67% of cases in the highest third, 28% in the lowest
+  not settled   whether anything is left of it after a year, and whether market values react afterwards: no sign of it in 13 years
+So it is a list of what to read, not of what to sell."""
 
 
 def show(s):
@@ -83,6 +86,17 @@ def run_study(archive, companies, prices, returns):
     for rule in (r for r in CANDIDATES if r != chosen):
         months, e = study.trade(rule, industry, excess, study.TEST_START, last)
         print(f"  {rule.name:<36}{show(e)}  % a year, Sharpe {study.sharpe(months):+.2f}")
+    show_afterwards(archive, companies, returns)
+
+
+def show_afterwards(archive, companies, returns):
+    rows = panel.load(archive, companies, TAGS)
+    slopes, groups = study.afterwards(rows, study.market_values(archive, companies, TAGS)[0], study.excess_returns(returns))
+    print("\nLOOKED AT AFTERWARDS, no verdicts (thirds from low to high)")
+    for name, s in slopes.items():
+        print(f"  {name:<92}{show(s)}")
+    for name, value in groups.items():
+        print(f"  {name:<92}" + ", ".join(f"{v:.3f}" for v in value))
 
 
 def show_watch(archive, companies):

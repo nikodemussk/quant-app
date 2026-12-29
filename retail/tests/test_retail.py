@@ -11,7 +11,7 @@ from ..domain import filings as f
 from ..domain import prices as p
 from ..domain import trading
 from ..domain.companies import Company, group_of, joined
-from ..domain.evidence import average, slope, t_quantile, thirds
+from ..domain.evidence import average, beyond, slope, t_quantile, thirds
 
 D = dt.date
 TAGS = f.Tags(sales=("Revenues",), cost=("CostOfRevenue",), stock=("InventoryNet",))
@@ -97,6 +97,14 @@ class Statistics(unittest.TestCase):
             s = slope(rows, 6)
             hits += s.low < 0.3 < s.high
         self.assertGreater(hits / 150, 0.85)
+
+    def test_beyond_gives_the_slope_of_a_regression_on_both(self):
+        rnd, rows = random.Random(4), []
+        for t in range(300):
+            z = rnd.gauss(0, 1)
+            x = 0.7 * z + rnd.gauss(0, 1)
+            rows.append((t, x, 2 * x - 3 * z, z))
+        self.assertAlmostEqual(slope(beyond(rows), 0).value, 2)
 
     def test_average_and_thirds(self):
         self.assertAlmostEqual(average([(1, 1.0), (2, 3.0)], 0).value, 2)

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from ..domain import prices as p
 from ..domain import trading
-from ..domain.evidence import Slope, average, share, slope, thirds
+from ..domain.evidence import Slope, average, beyond, middle, share, slope, thirds
 from . import panel
 
 QUARTER_LAGS, MONTH_LAGS, YEAR_LAGS, TRADE_LAGS = 4, 12, 1, 6
@@ -168,3 +168,23 @@ def choose(signals, excess):
 
 def last_month(excess):
     return min(max(series) for series in excess.values())
+
+
+def afterwards(rows, value_rows, excess):
+    """Looked at only after the results of the plan were seen, to understand them. No verdicts."""
+    nexts = [(r.period, r.excess, r.then(panel.NEXT, "margin_change"), r.margin_change) for r in rows]
+    income = [(r.period, r.excess, r.then(panel.NEXT, "income_change")) for r in rows]
+    mean = lambda g: sum(g) / len(g)
+    always = average([(m, sum(s[m] for s in excess.values()) / len(excess) * 12) for m in range(TEST_START, last_month(excess) + 1)], TRADE_LAGS)
+    slopes = {"excess inventory -> gross margin next quarter, beyond the margin change already reported": slope(beyond(nexts), QUARTER_LAGS),
+              "excess inventory -> operating income next quarter": slope(income, QUARTER_LAGS),
+              "always holding the four industries less the market, 2013 on, before costs, % a year": always}
+    groups = {"excess inventory: mean change of gross margin next quarter": [mean(g) for g in thirds([r[:3] for r in nexts])],
+              "excess inventory: mean change of operating income next quarter": [mean(g) for g in thirds(income)],
+              "margin change of the year: median market value change less the list's, same year":
+                  [middle(g) for g in thirds([(r[0], r[3], r[4]) for r in value_rows])],
+              "margin change of the year: share of companies that fell behind the list, same year":
+                  [share(g, lambda x: x < 0) for g in thirds([(r[0], r[3], r[4]) for r in value_rows])],
+              "excess inventory: median market value change less the list's, next year":
+                  [middle(g) for g in thirds([(r[0], r[1], r[4]) for r in value_rows])]}
+    return slopes, groups

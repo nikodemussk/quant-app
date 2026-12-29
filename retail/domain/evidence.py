@@ -87,6 +87,19 @@ def t_quantile(p, freedom):
     return (low + high) / 2
 
 
+def beyond(rows):
+    """From rows of (period, x, y, z): (period, x, y) with everything taken out of x and y that moves in a straight line with z."""
+    rows = [r for r in rows if None not in r]
+    n, mz = len(rows), sum(r[3] for r in rows) / len(rows)
+    spread = sum((r[3] - mz) ** 2 for r in rows)
+
+    def left(i):
+        m = sum(r[i] for r in rows) / n
+        b = sum((r[3] - mz) * (r[i] - m) for r in rows) / spread
+        return [r[i] - m - b * (r[3] - mz) for r in rows]
+    return [(r[0], x, y) for r, x, y in zip(rows, left(1), left(2))]
+
+
 def clamp(x, limit):
     return None if x is None else max(-limit, min(limit, x))
 

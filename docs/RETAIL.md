@@ -114,3 +114,112 @@ shown without a verdict, and the chosen one also with costs doubled and without 
 - **An index is not a shop.** It measures the average price in all shops. One shop that discounts alone does not show.
 - **Low power.** Thirteen yearly groups for 11 to 13, and about 14 test years for the rule. A true Sharpe ratio of 0.3 would most likely come out as "not settled".
 - Questions 4 and 7 contain a pull back to normal: a margin that just fell partly by accident tends to rise.
+
+## Results
+
+Run once on 29 December 2026 after the plan was committed (`f8d144d`). 134 companies, 4,968 company quarters.
+
+| No. | Question | Slope | 95% interval | For 13 tries | Verdict |
+|---|---|---:|---:|---:|---|
+| 1 | relative shelf prices -> gross margin, same quarter | +0.09 | -0.01 to 0.18 | -0.05 to 0.23 | not settled |
+| 2 | squeeze -> gross margin, same quarter | +0.09 | -0.05 to 0.23 | -0.13 to 0.30 | not settled |
+| 3 | **excess inventory -> gross margin, next quarter** | **-0.079** | **-0.094 to -0.065** | -0.101 to -0.058 | **supported** |
+| 4 | excess inventory -> gross margin, a year on | +0.02 | -0.02 to 0.06 | -0.03 to 0.07 | not settled |
+| 5 | excess inventory -> operating income, a year on | +0.02 | -0.08 to 0.13 | -0.13 to 0.18 | not settled |
+| 6 | **gross margin -> operating income, same quarter** | **+1.45** | **1.19 to 1.70** | 1.06 to 1.83 | **supported** |
+| 7 | gross margin -> operating income, a year on | -0.41 | -0.95 to 0.13 | -1.22 to 0.40 | not settled |
+| 8 | shelf prices -> industry, next month | +0.01 | -0.11 to 0.14 | -0.17 to 0.20 | not settled |
+| 9 | shelf prices -> industry, next three months | -0.01 | -0.39 to 0.38 | -0.57 to 0.56 | not settled |
+| 10 | **shelf prices -> industry, the year already past** | **+1.75** | **0.58 to 2.92** | 0.02 to 3.48 | **supported** |
+| 11 | excess inventory -> market value, next year | +0.04 | -0.31 to 0.39 | -0.54 to 0.62 | not settled |
+| 12 | gross margin -> market value, next year | -0.21 | -2.01 to 1.59 | -3.16 to 2.74 | not settled |
+| 13 | **gross margin -> market value, same year** | **+4.01** | **2.33 to 5.68** | 1.26 to 6.76 | **supported** |
+
+Units: 1 to 7 points of sales per point; 8 to 13 % per point.
+
+### In plain terms
+
+- **Ten points more excess inventory are followed by 0.8 points less gross margin next quarter.** It is there in both halves, without 2020 and 2021 (-0.073), and between companies of the same quarter
+  (-0.065).
+- The effect does not last visibly: a year on, nothing certain is left. 2020 and 2021 decide this. Without them operating income a year on does fall, by 0.5 points per ten (-0.050, interval -0.070 to
+  -0.031); that cut was planned, but it is not the verdict.
+- Shelf prices of a whole category say little about the margins of its companies. What there is comes from 2020 and 2021: without them the slope is +0.02 (-0.05 to 0.10).
+
+| Third by excess inventory | Average excess | Margin fell next quarter | Margin fell a year on | Operating income fell a year on | Bankrupt within a year |
+|---|---:|---:|---:|---:|---:|
+| lowest | -13.7 | 28% | 46% | 41% | 1.6% |
+| middle | 0.8 | 51% | 52% | 48% | 2.3% |
+| highest | 15.8 | 67% | 49% | 53% | 2.7% |
+
+By margin change, the worst third went bankrupt within a year in 4.1% of cases, the best in 1.2%. These are counts, without an interval.
+
+**Counter-cases.** In 1,133 company quarters gross margin was down a point or more. Of these, sales rose in 47%, gross profit in dollars rose in 24%, operating income rose in 18%, and sales and operating income
+both rose in 14%. A lower margin also comes from freight, wages, currencies and the mix of goods; the filings do not say how much was discounting.
+
+### Shares: the market is there first
+
+| Months, counted from the month of the prices | Return less the market, % per point | 95% interval |
+|---|---:|---:|
+| -11 to -6 | +0.93 | 0.27 to 1.59 |
+| -5 to -3 | +0.48 | 0.14 to 0.82 |
+| -2 to 0 | +0.31 | -0.05 to 0.67 |
+| 1 (the index is published) | +0.05 | -0.07 to 0.18 |
+| 2 to 4 (one can act) | -0.01 | -0.39 to 0.38 |
+
+When prices in a category fall unusually, its shares have *already* lagged. Once the index is out, nothing certain is left. Of the four industries none shows an effect over the next three months. From 2013 on the sign is even the wrong
+way round (-0.52, interval -1.01 to -0.03). The interval of question 10 is barely above zero once 13 tries are allowed for.
+
+For single companies it is the same. A point of margin lost goes with 4% less market value *over the same year*, but neither inventory nor margin already filed says anything certain about the
+*next* year. How vanished companies are treated does not change a verdict: with both kinds left out, questions 11 and 12 give +0.05 and -0.40; with both at -95%, +0.02 and +0.02.
+
+### Trading rule
+
+| Rule | Training 1990 to 2012, % a year | Sharpe | Test 2013 to October 2026, % a year | Sharpe |
+|---|---:|---:|---:|---:|
+| relative price, long and short | -3.15 (-7.54 to 1.25) | -0.36 | -4.33 (-8.55 to -0.12) | -0.57 |
+| relative price, avoid or hold | -0.82 (-2.48 to 0.85) | -0.17 | -4.57 (-8.34 to -0.81) | -0.68 |
+| deeper discounts, long and short | -0.13 (-3.49 to 3.24) | -0.02 | -1.65 (-5.84 to 2.54) | -0.22 |
+| **deeper discounts, avoid or hold** | **0.69 (-2.37 to 3.76)** | **0.11** | **-3.23 (-5.95 to -0.51)** | **-0.53** |
+| squeeze, long and short | -2.94 (-5.93 to 0.04) | -0.41 | -6.99 (-11.52 to -2.46) | -0.87 |
+| squeeze, avoid or hold | -0.72 (-3.20 to 1.76) | -0.12 | -5.91 (-10.09 to -1.72) | -0.82 |
+
+**The chosen rule is refuted**: it lost 3.2% a year against the market, 3.8% with doubled costs, 2.6% (-5.38 to 0.12) without any. Five of six lost in training already, which was the first warning.
+
+### Looked at afterwards, to understand it (no verdicts)
+
+- The four industries together lagged the market by 5.3% a year from 2013 (interval -10.4 to -0.3), before costs. A rule that holds them about half the time loses about half of that, whatever its signal. So the
+  loss says the signal did not help; it does not say the opposite signal would work.
+- Part of question 3 is news already out: a falling margin tends to go on falling. Beyond the margin change already reported, ten points of excess inventory still take 0.4 points (-0.041, interval -0.053
+  to -0.029).
+- Operating income next quarter: -0.154 per point (-0.205 to -0.103). In the highest third it fell by 1.8% of sales on average, in the lowest it rose by 2.7%.
+- Same year, thirds by margin change: the median company was 14% behind the list in the worst third and 19% ahead in the best. Yet a third of the worst third did better than the list.
+
+## Answer to the owner
+
+| Part of the sentence | Answer |
+|---|---|
+| "If a shop keeps discounting ..." | Inventory growing faster than sales, the usual cause of discounts, is followed by lower gross margins next quarter: **true for companies**, though the discounts themselves are not seen. With a category's price index: **not settled.** |
+| "... its earnings for that quarter go down ..." | **True as a tendency.** A point of gross margin costs about 1.4 points of operating income (1.2 without 2020 and 2021), partly by arithmetic, because one contains the other. It failed in 18% of the quarters with clearly lower margins, mostly because sales grew. That the damage lasts a year is **not settled.** |
+| "... and its share price falls" | **True at the time, but not as a forecast.** Values fall in the same year as margins. After prices or filings are public, no further fall could be shown: **not settled** for single companies (13 yearly groups cannot exclude a moderate effect), and a rule on industries **lost money**. |
+
+So the reasoning is right and the market knows it. Money could only come from knowing *before* others: before the quarterly report, and before other investors who
+collect the same prices.
+
+### What the shop price collector (`shopwatch/`) would have to show beyond this
+
+1. **Timing.** Its discount measure must be known before the quarter is reported, stored with the time of collection. Old prices filled in later prove nothing.
+2. **News beyond filings.** It must foretell the gross margin of that company and quarter *better than* last quarter's margin change and excess inventory (questions 3 and "afterwards"). Those are free.
+3. **More than usual.** Discount against the same weeks of last year, for the same goods. Sales in November are normal, and 14% of quarters with lower margins had both higher sales and higher operating income. It should watch volume (stock on sale, reviews, ranks) too.
+4. **A surprise.** What moves shares is the gap to what analysts expect. Without expectations (not free) it has to use the return after the report itself, for which share prices of
+   single companies are needed.
+5. **Enough cases, planned in advance.** Twenty companies give 80 company quarters a year, but only four independent groups. Fix rule and costs first and expect years, not months,
+   before a verdict. Marketplace prices (eBay, sellers on Amazon) are not the earnings of a listed shop; use the listed company's own site.
+
+## Limits
+
+- Market value once a year instead of share prices: no test of the days around a report. That is the test the idea needs most.
+- `Rtail` is mostly Amazon, Walmart, Home Depot and Costco. Results 8 to 10 and the rule are about them, not about shops in trouble.
+- Discounts themselves are never seen, only indices, inventories and margins.
+- About 4% of quarters lack a gross margin because the report used an unusual line name, among them Target from spring 2020 to summer 2022, a well-known case of too much inventory in 2022.
+- Import prices come in their final version; reports 8-K outside the last 1,000 filings of a company are not seen; for October 2025 no price index was published.
+- 1990 to 2026 and these companies are now spent for these questions. Any new idea needs new data.
