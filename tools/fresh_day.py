@@ -157,6 +157,102 @@ def file_ids(files):
     return {s: data_id({s: p})[:16] for s, p in files.items()}
 
 
+def show_status(log):
+    for e in log:
+        print(e["utc"], e["kind"], e.get("day", ""), f"net ${e['net_usd']:,.2f}" if "net_usd" in e else e.get("reason", ""))
+    print(f"{len(log)} entries, hash chain intact")
+
+
+def freeze(path, log, cfg, backtest, reason):
+    fp, n = fingerprint(backtest, cfg["flags"])
+    append(path, log, "freeze", reason=reason, config=digest(cfg), engine=fp)
+    print(f"frozen: config {digest(cfg)[:12]}, engine {fp[:12]} ({n} canary fills)")
+
+
+def refuse(why):
+    sys.exit("REFUSED: " + why)
+
+
+def trading_day(folder):
+    day = os.path.basename(os.path.normpath(folder))
+    try:
+        weekday = dt.datetime.strptime(day, "%Y%m%d").weekday()
+    except ValueError:
+        refuse(f"the folder must be named YYYYMMDD, not {day}")
+    if weekday > 4:
+        refuse(f"{day} is a weekend")
+    return day
+
+
+def last_freeze(log, cfg):
+    frozen = next((e for e in reversed(log) if e["kind"] == "freeze"), None)
+    if frozen is None:
+        refuse("nothing has been frozen yet (--freeze)")
+    if digest(cfg) != frozen["config"]:
+        refuse("tools/frozen_config.json differs from the frozen configuration. Restore it, or --freeze the new one BEFORE looking at any new day.")
+    return frozen
+
+
+def recordings(folder, symbols, allow_missing):
+    """({symbol: file}, [missing symbols])"""
+    files = {s: p for s in symbols if os.path.exists(p := os.path.join(folder, s + "_ITCH50.bin"))}
+    missing = [s for s in symbols if s not in files]
+    if not files or (missing and not allow_missing):
+        refuse(f"no data for {', '.join(missing)}")
+    return files, missing
+
+
+def require_unused(log, day, ids):
+    """The day has no result yet, and its data was not used under another name."""
+    for e in log:
+        if e["kind"] in ("used", "result") and e["day"] == day:
+            refuse(f"{day} has already been used; its result is no longer out of sample")
+        if e["kind"] == "started":
+            same = [s for s, h in ids.items() if e["files"].get(s) == h]
+            if same and e["day"] != day:
+                refuse(f"this is the data of {e['day']} under another name ({', '.join(same[:3])})")
+            if e["day"] == day and e["files"] != ids:
+                refuse(f"{day} was started before with different data")
+
+
+def trade(files, cfg, backtest, jobs):
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(jobs) as pool:
+        return dict(pool.map(lambda s: (s, run_symbol(backtest, files[s], s, tmp, cfg["flags"])), files))
+
+
+def result(day, runs, cfg):
+    """What goes into the log: money after each name's own rebate, and the parts at the flat rebate."""
+    take = float(cfg["flags"]["--take-fee"])
+    per = {s: round(r.net(cfg["tape_rebate_usd"][cfg["symbols"][s]], take, SEC_PER_MILLION, TAF_PER_SHARE) / 1e4, 4) for s, r in runs.items()}
+    att = [attribute(r) for r in runs.values()]
+    return {"day": day, "net_usd": round(sum(per.values()), 2), "predicted_usd": cfg["predicted_net_usd_per_day"],
+            "net_flat_rebate_usd": round(sum(x["net"] for x in att) / 1e4, 2),
+            "parts_flat_rebate_usd": {k: round(sum(x[k] for x in att) / 1e4, 2) for k in PARTS}, "per_symbol_usd": per,
+            "kill_switch": [s for s, r in runs.items() if r.summary["kill_switch"]]}
+
+
+def show_result(r, log):
+    print(f"{r['day']}: net ${r['net_usd']:,.2f} on {len(r['per_symbol_usd'])} names (predicted ${r['predicted_usd']:,} a day, in sample)")
+    print("  at the flat rebate: " + ", ".join(f"{k} {v:,.2f}" for k, v in r["parts_flat_rebate_usd"].items()))
+    res = [e["net_usd"] for e in log if e["kind"] == "result"]
+    print(f"  fresh days so far: {len(res)}, total ${sum(res):,.2f}. {len(res)} observation(s): see docs/STATISTICS.md before concluding anything.")
+
+
+def run_day(folder, a, log, cfg):
+    day = trading_day(folder)
+    frozen = last_freeze(log, cfg)
+    files, missing = recordings(folder, cfg["symbols"], a.allow_missing)
+    ids = file_ids(files)
+    require_unused(log, day, ids)
+    fp, _ = fingerprint(a.backtest, cfg["flags"])
+    if fp != frozen["engine"]:
+        refuse("this engine does not trade like the frozen one (the built-in session gave different fills)")
+    append(a.log, log, "started", day=day, config=digest(cfg), engine=fp, files=ids, missing=missing)
+    r = result(day, trade(files, cfg, a.backtest, a.jobs), cfg)
+    append(a.log, log, "result", **r)
+    show_result(r, log)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("day", nargs="?")
@@ -172,65 +268,13 @@ def main():
     with open(a.config, encoding="utf-8") as f:
         cfg = json.load(f)
     if a.status:
-        for e in log:
-            print(e["utc"], e["kind"], e.get("day", ""), f"net ${e['net_usd']:,.2f}" if "net_usd" in e else e.get("reason", ""))
-        print(f"{len(log)} entries, hash chain intact")
-        return
-    if a.freeze:
-        fp, n = fingerprint(a.backtest, cfg["flags"])
-        append(a.log, log, "freeze", reason=a.freeze, config=digest(cfg), engine=fp)
-        print(f"frozen: config {digest(cfg)[:12]}, engine {fp[:12]} ({n} canary fills)")
-        return
-    if not a.day:
+        show_status(log)
+    elif a.freeze:
+        freeze(a.log, log, cfg, a.backtest, a.freeze)
+    elif a.day:
+        run_day(a.day, a, log, cfg)
+    else:
         ap.error("give a day folder, --status or --freeze")
-
-    day = os.path.basename(os.path.normpath(a.day))
-    try:
-        weekday = dt.datetime.strptime(day, "%Y%m%d").weekday()
-    except ValueError:
-        sys.exit(f"REFUSED: the folder must be named YYYYMMDD, not {day}")
-    if weekday > 4:
-        sys.exit(f"REFUSED: {day} is a weekend")
-    frozen = next((e for e in reversed(log) if e["kind"] == "freeze"), None)
-    if frozen is None:
-        sys.exit("REFUSED: nothing has been frozen yet (--freeze)")
-    if digest(cfg) != frozen["config"]:
-        sys.exit("REFUSED: tools/frozen_config.json differs from the frozen configuration. Restore it, or --freeze the new one "
-                 "BEFORE looking at any new day.")
-    files = {s: p for s in cfg["symbols"] if os.path.exists(p := os.path.join(a.day, s + "_ITCH50.bin"))}
-    missing = [s for s in cfg["symbols"] if s not in files]
-    if not files or (missing and not a.allow_missing):
-        sys.exit(f"REFUSED: no data for {', '.join(missing)}")
-    ids = file_ids(files)
-    done = {(e["day"], "result") for e in log if e["kind"] == "result"}
-    for e in log:
-        if e["kind"] == "used" and e["day"] == day or (day, "result") in done:
-            sys.exit(f"REFUSED: {day} has already been used; its result is no longer out of sample")
-        if e["kind"] == "started":
-            same = [s for s, h in ids.items() if e["files"].get(s) == h]
-            if same and e["day"] != day:
-                sys.exit(f"REFUSED: this is the data of {e['day']} under another name ({', '.join(same[:3])})")
-            if e["day"] == day and e["files"] != ids:
-                sys.exit(f"REFUSED: {day} was started before with different data")
-    fp, _ = fingerprint(a.backtest, cfg["flags"])
-    if fp != frozen["engine"]:
-        sys.exit("REFUSED: this engine does not trade like the frozen one (the built-in session gave different fills)")
-
-    append(a.log, log, "started", day=day, config=digest(cfg), engine=fp, files=ids, missing=missing)
-    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(a.jobs) as pool:
-        runs = dict(pool.map(lambda s: (s, run_symbol(a.backtest, files[s], s, tmp, cfg["flags"])), files))
-    take = float(cfg["flags"]["--take-fee"])
-    per = {s: round(r.net(cfg["tape_rebate_usd"][cfg["symbols"][s]], take, SEC_PER_MILLION, TAF_PER_SHARE) / 1e4, 4) for s, r in runs.items()}
-    att = [attribute(r) for r in runs.values()]
-    parts = {k: round(sum(x[k] for x in att) / 1e4, 2) for k in PARTS}
-    net = round(sum(per.values()), 2)
-    append(a.log, log, "result", day=day, net_usd=net, predicted_usd=cfg["predicted_net_usd_per_day"],
-           net_flat_rebate_usd=round(sum(x["net"] for x in att) / 1e4, 2), parts_flat_rebate_usd=parts, per_symbol_usd=per,
-           kill_switch=[s for s, r in runs.items() if r.summary["kill_switch"]])
-    print(f"{day}: net ${net:,.2f} on {len(per)} names (predicted ${cfg['predicted_net_usd_per_day']:,} a day, in sample)")
-    print("  at the flat rebate: " + ", ".join(f"{k} {v:,.2f}" for k, v in parts.items()))
-    res = [e["net_usd"] for e in log if e["kind"] == "result"]
-    print(f"  fresh days so far: {len(res)}, total ${sum(res):,.2f}. {len(res)} observation(s): see docs/STATISTICS.md before concluding anything.")
 
 
 if __name__ == "__main__":

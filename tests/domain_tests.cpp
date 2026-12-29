@@ -11,7 +11,7 @@
 #include "adapters/outbound/journal/journal.hpp"
 #include "adapters/outbound/ouch/ouch42.hpp"
 #include "adapters/outbound/sim_venue/sim_venue.hpp"
-#include "apps/backtest/replay.hpp"
+#include "apps/simulation/replay.hpp"
 #include "application/market_maker.hpp"
 #include "domain/pricing/signal.hpp"
 #include "domain/quoting/toxicity.hpp"

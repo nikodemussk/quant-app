@@ -25,13 +25,15 @@ application/   ports (C++20 concepts) and the MarketMaker use case
 adapters/      inbound: itch/ (ITCH 5.0 book builder, event source, .gz reader), lobster/
                outbound: ouch/ (OUCH 4.2), sim_venue/, journal/
 platform/      TSC clock, SPSC ring, CPU pinning (Windows and Linux)
-apps/          backtest, bench, synth_gen, itch_extract, research/signal_research, pcap_tools/ (composition roots)
+apps/          simulation/ (a replayed session), backtest, mm_engine, paper_trader, bench, synth_gen, itch_extract, research/signal_research, pcap_tools/ (composition roots)
 models/        fitted drift-signal models (leave-one-day-out and all-days)
+warm/          the desk's warm path (Java) and console (React)
+longterm/      long-term research: weather and trend rules on natural gas (Python); places no orders
 tests/         unit, recovery and connectivity tests, fault injection, browser test, fuzz/, golden/golden_replay + recorded journal hashes
-tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (hexagon rule),
+tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (which layer may use which),
                fill_attribution.py, fill_state_markouts.py (markout by book state), compare_variants.py,
                cv_signal.py (leave-one-day-out grid), nested_symbol_select.py (per-name selection)
-docs/          BACKTEST_RESULTS.md: every result so far, with method and caveats
+docs/          ARCHITECTURE.md: contexts, layers and rules. BACKTEST_RESULTS.md: every result so far, with method and caveats
 bin/windows/   prebuilt backtest.exe, bench.exe, signal_research.exe, synth_gen.exe for this PC (Kaby Lake, AVX2)
 bin/linux/     static Linux builds (WSL), backtest with gzip support
 ```
@@ -134,6 +136,13 @@ news: information that is public but not yet in the price is a reason to stop qu
 | `calendar` | scheduled events you maintain in `warm\config\calendar.csv` (FOMC, CPI, earnings times) | nothing |
 | `replay-calendar` | scheduled events of the recorded days (`replay_events.csv`), on the replayed clock | nothing |
 
+| social: Reddit, X, Threads, Instagram, Facebook Pages, Bluesky, Mastodon, YouTube | how often each company is mentioned; an unusual burst means caution, never a direction | your own keys, see below |
+
+**Social sources** are off until you configure them. Copy `warm/config/social.example.properties` to `data/social.properties` and
+pass `--social data/social.properties`, or set `QA_SOCIAL_…` variables. Only the platforms' official APIs are used. Reddit needs an
+approved application, X charges per request, Instagram allows 30 hashtags a week, and Facebook has no public search, only named Pages.
+Post texts are not stored. The adapters were tested on sample answers, not against the live services.
+
 - **Rules** (`EventRules.java`): halt = paused until it resumes; hot 8-K = paused 3 min then caution;
   material filing or headline = caution; four headlines in ten minutes = caution; central-bank release = caution
   for all; calendar events use the level and window in the file. Items older than five minutes open nothing.
@@ -147,7 +156,7 @@ news: information that is public but not yet in the price is a reason to stop qu
   tested on recorded samples only):
 
 ```powershell
-java -cp bin\warm\quant-warm.jar com.quantapp.warm.ingest.IngestCheck --sec-user-agent "Your Name you@example.com"
+java -cp bin\warm\quant-warm.jar com.quantapp.warm.app.IngestCheck --sec-user-agent "Your Name you@example.com"
 ```
 
 An optional fair-value bias from headline sentiment exists (`--news-bias-ticks`), is off, and is unvalidated.
@@ -223,9 +232,10 @@ Sanitizers: add `-DQA_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug`.
 | `--queue-max-loss` | off | pull a side whose expected loss exceeds N ticks |
 | `--fee-mode`, `--rebate-weight` | off, 1 | `sale` or `opening`: quotes cover sale fees and give back the rebate |
 | `--tape-rebates`, `--tapes` | off | maker rebate for tapes A,B,C and the symbol list (`tools/tapes.csv`) |
+| `--select-max-price`, `--max-pos-usd`, `--stop-loss-usd` | 0 (off) | round 8: highest share price to quote, position limit in money, daily loss at which a name only unwinds |
 | `--select`, `--hedge SYM`, `--auction` | off | live symbol selection, index hedge, closing-auction unwind; none improved net PnL on held-out synthetic days |
 
-The last five rows are experiments: see `docs/QUOTING_EXPERIMENTS.md` and `docs/PORTFOLIO_EXPERIMENTS.md`.
+The last six rows are experiments: see `docs/QUOTING_EXPERIMENTS.md`, `docs/PORTFOLIO_EXPERIMENTS.md` and `docs/ROUND8.md`.
 
 Recommended run (round 7): the 45 names in `tools/desk_symbols.txt` with the defaults, plus `--impact-half-life-s 60`
 for a conservative figure. See docs/BACKTEST_RESULTS.md and the break-even calculator in `tools/calculator/index.html`.
@@ -250,7 +260,15 @@ python3 tools/fresh_day.py data/itch/subsets/YYYYMMDD
 
 Error bars, break-even grid, PnL breakdown, and one frozen-configuration run per unseen day. See `docs/STATISTICS.md`.
 Unseen days: 2019 to 2021 (7 days) mean $1,177 a day, not settled; December 2025 (8 days) mean -$30,290 a day, refuted.
-Do not trade this configuration (`docs/FRESH_DAYS.md`).
+Do not trade that configuration (round 7, `docs/FRESH_DAYS.md`). Its successor, round 8, is described in `docs/ROUND8.md`.
+
+## Long-term research
+
+```bash
+python3 -m longterm test
+```
+A weather rule for natural gas, chosen on 1997 to 2010 and tested once on 2011 to 2024: 0.06% a year, 95% -3.72% to 3.83%. No edge;
+do not trade it. Method and data sources: `docs/LONG_TERM.md`.
 
 ## Paper trading and exchange sessions (Linux/WSL)
 

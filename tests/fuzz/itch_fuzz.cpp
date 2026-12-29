@@ -24,7 +24,7 @@
 #include <vector>
 
 #include "adapters/inbound/itch/itch_events.hpp"
-#include "apps/backtest/replay.hpp"
+#include "apps/simulation/replay.hpp"
 #include "domain/market_data/order_book.hpp"
 
 using namespace qa;

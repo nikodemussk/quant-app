@@ -1,7 +1,7 @@
 package com.quantapp.warm.ingest.social;
 
-import com.quantapp.warm.ingest.Sources;
-import com.quantapp.warm.web.Json;
+import com.quantapp.warm.ingest.Feeds;
+import com.quantapp.warm.json.Json;
 
 import java.io.IOException;
 import java.net.URLEncoder;
@@ -35,7 +35,7 @@ public final class SocialApi {
 
     static String text(Map<?, ?> m, String key) { return m.get(key) instanceof String s ? s : ""; }
 
-    static long time(Map<?, ?> m, String key) { return Sources.parseDate(text(m, key)); }
+    static long time(Map<?, ?> m, String key) { return Feeds.date(text(m, key)); }
 
     static String required(String json, String key, String platform) throws IOException {
         String v = text(Json.parseObject(json), key);

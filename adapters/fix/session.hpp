@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <optional>
 #include <string_view>
 
 #include "adapters/fix/codec.hpp"
@@ -286,104 +287,131 @@ private:
         const Message& m = msg_;
         const std::string_view type = m.type();
         const bool logging_on = state_ == State::AwaitLogon || state_ == State::LogonSent;
-        if (logging_on && type != "A") {
-            if (state_ == State::LogonSent && (type == "5" || type == "3")) {
-                char why[160] = "logon refused: ";
-                const auto t = m.get(tag::Text).substr(0, 120);
-                t.copy(why + 15, t.size());
-                // Their logout used up a number too; keep in step when it is the one we expect.
-                if (const auto s = parse_uint(m.get(tag::MsgSeqNum)); s && *s == store_.next_in() && !consume(false, raw)) return;
-                drop({why, 15 + t.size()});
-            } else drop("first message was not a logon");
-            return;
-        }
+        if (logging_on && type != "A") { on_instead_of_logon(raw, m); return; }
+
         const auto seq = parse_uint(m.get(tag::MsgSeqNum), 1ULL << 53);
-        if (!seq || *seq == 0) {
-            if (state_ == State::AwaitLogon) drop("logon without a sequence number");
-            else logout_now("MsgSeqNum missing or invalid");
-            return;
-        }
-        if (m.get(tag::SenderCompID) != cfg_.target || m.get(tag::TargetCompID) != cfg_.sender) {
-            if (state_ == State::AwaitLogon) { drop("unknown CompID"); return; }  // tell a stranger nothing
-            reject(*seq, type, kCompIdProblem, m.get(tag::SenderCompID) != cfg_.target ? 49 : 56, "CompID problem");
-            logout_now("CompID problem");
-            return;
-        }
-        const auto sent = parse_time(m.get(tag::SendingTime));
-        const bool dup = m.yes(tag::PossDupFlag);
-        if (!sent || std::abs(now_ - *sent) > cfg_.max_clock_skew_ns) {
-            if (state_ == State::AwaitLogon) { drop("SendingTime accuracy problem"); return; }
-            reject(*seq, type, sent ? kSendingTimeAccuracy : m.has(tag::SendingTime) ? kBadFormat : kRequiredTagMissing, tag::SendingTime, "SendingTime accuracy problem");
-            logout_now("SendingTime accuracy problem");
-            return;
-        }
+        if (!header_acceptable(m, seq)) return;
         last_in_ = now_;
         test_sent_ = 0;
         if (type == "A") { on_logon(raw, m, ok, *seq); return; }
-
         const bool hard_reset = type == "4" && !m.yes(tag::GapFillFlag);
         if (hard_reset && ok) { on_reset(m, *seq); return; }  // MsgSeqNum does not count here
 
         const std::uint64_t want = store_.next_in();
         if (*seq < want) {
-            if (dup) return;  // already processed
-            char t[80];
-            const int n = std::snprintf(t, sizeof t, "MsgSeqNum too low, expecting %llu but received %llu",
-                                        static_cast<unsigned long long>(want), static_cast<unsigned long long>(*seq));
-            logout_now({t, static_cast<std::size_t>(n)});
-            return;
+            if (!m.yes(tag::PossDupFlag)) on_sequence_too_low(want, *seq);  // a marked duplicate is already processed
+        } else if (*seq > want) {
+            on_sequence_too_high(m, static_cast<bool>(ok), *seq);
+        } else if (content_acceptable(raw, m, ok, *seq)) {
+            deliver(raw, m, *seq);
         }
-        if (*seq > want) {
-            const bool asked = in_gap();
-            gap_to_ = std::max(gap_to_, *seq);
-            // These must be answered at once, or both sides could wait for each other.
-            if (ok && type == "2") on_resend_request(m, *seq);
-            else if (ok && type == "1" && clean(m.get(tag::TestReqID)))
-                admin("0", [&](Encoder& e) { e.str(tag::TestReqID, m.get(tag::TestReqID).substr(0, 100)); });
-            else if (type == "5") { logout_reply(); return; }
-            if (!asked && state_ == State::Active) { gap_tries_ = 0; ask_resend(); }
-            return;
-        }
+    }
 
-        // In sequence.
-        if (dup) {
-            const auto orig = parse_time(m.get(tag::OrigSendingTime));
+    // The counterparty answered our logon, or opened the connection, with something else.
+    void on_instead_of_logon(std::string_view raw, const Message& m) noexcept {
+        const std::string_view type = m.type();
+        if (state_ == State::LogonSent && (type == "5" || type == "3")) {
+            char why[160] = "logon refused: ";
+            const auto t = m.get(tag::Text).substr(0, 120);
+            t.copy(why + 15, t.size());
+            // Their logout used up a number too; keep in step when it is the one we expect.
+            if (const auto s = parse_uint(m.get(tag::MsgSeqNum)); s && *s == store_.next_in() && !consume(false, raw)) return;
+            drop({why, 15 + t.size()});
+        } else drop("first message was not a logon");
+    }
+
+    // Who sent it, when, and its number. Anything wrong here ends the session.
+    bool header_acceptable(const Message& m, const std::optional<std::uint64_t>& seq) noexcept {
+        const bool stranger = state_ == State::AwaitLogon;  // tell a stranger nothing
+        if (!seq || *seq == 0) {
+            if (stranger) drop("logon without a sequence number");
+            else logout_now("MsgSeqNum missing or invalid");
+            return false;
+        }
+        if (m.get(tag::SenderCompID) != cfg_.target || m.get(tag::TargetCompID) != cfg_.sender) {
+            if (stranger) { drop("unknown CompID"); return false; }
+            reject(*seq, m.type(), kCompIdProblem, m.get(tag::SenderCompID) != cfg_.target ? 49 : 56, "CompID problem");
+            logout_now("CompID problem");
+            return false;
+        }
+        const auto sent = parse_time(m.get(tag::SendingTime));
+        if (!sent || std::abs(now_ - *sent) > cfg_.max_clock_skew_ns) {
+            if (stranger) { drop("SendingTime accuracy problem"); return false; }
+            reject(*seq, m.type(), sent ? kSendingTimeAccuracy : m.has(tag::SendingTime) ? kBadFormat : kRequiredTagMissing, tag::SendingTime,
+                   "SendingTime accuracy problem");
+            logout_now("SendingTime accuracy problem");
+            return false;
+        }
+        return true;
+    }
+
+    void on_sequence_too_low(std::uint64_t want, std::uint64_t seq) noexcept {
+        char t[80];
+        const int n = std::snprintf(t, sizeof t, "MsgSeqNum too low, expecting %llu but received %llu",
+                                    static_cast<unsigned long long>(want), static_cast<unsigned long long>(seq));
+        logout_now({t, static_cast<std::size_t>(n)});
+    }
+
+    // Messages are missing: ask for them. What we were just sent comes again in the resend.
+    void on_sequence_too_high(const Message& m, bool intact, std::uint64_t seq) noexcept {
+        const std::string_view type = m.type();
+        const bool asked = in_gap();
+        gap_to_ = std::max(gap_to_, seq);
+        // These must be answered at once, or both sides could wait for each other.
+        if (intact && type == "2") on_resend_request(m, seq);
+        else if (intact && type == "1" && clean(m.get(tag::TestReqID)))
+            admin("0", [&](Encoder& e) { e.str(tag::TestReqID, m.get(tag::TestReqID).substr(0, 100)); });
+        else if (type == "5") { logout_reply(); return; }
+        if (!asked && state_ == State::Active) { gap_tries_ = 0; ask_resend(); }
+    }
+
+    // In sequence: is the message itself usable? Records and rejects it when not.
+    bool content_acceptable(std::string_view raw, const Message& m, const ParseResult& ok, std::uint64_t seq) noexcept {
+        const std::string_view type = m.type();
+        if (m.yes(tag::PossDupFlag)) {
+            const auto orig = parse_time(m.get(tag::OrigSendingTime)), sent = parse_time(m.get(tag::SendingTime));
             if (!orig && type != "4") {
-                if (consume(false, raw)) reject(*seq, type, kRequiredTagMissing, tag::OrigSendingTime, "OrigSendingTime missing");
-                return;
+                if (consume(false, raw)) reject(seq, type, kRequiredTagMissing, tag::OrigSendingTime, "OrigSendingTime missing");
+                return false;
             }
             if (orig && *orig > *sent) {
-                if (!consume(false, raw)) return;
-                reject(*seq, type, kSendingTimeAccuracy, tag::OrigSendingTime, "OrigSendingTime is after SendingTime");
+                if (!consume(false, raw)) return false;
+                reject(seq, type, kSendingTimeAccuracy, tag::OrigSendingTime, "OrigSendingTime is after SendingTime");
                 logout_now("SendingTime accuracy problem");
-                return;
+                return false;
             }
         }
         if (!ok) {
-            if (!consume(false, raw)) return;
-            reject(*seq, type, ok.reason, ok.ref_tag, "malformed message");
-            if (++malformed_ > 20) { logout_now("too many malformed messages"); return; }
+            if (!consume(false, raw)) return false;
+            reject(seq, type, ok.reason, ok.ref_tag, "malformed message");
+            if (++malformed_ > 20) { logout_now("too many malformed messages"); return false; }
             if (type.size() != 1 || type[0] < '0' || type[0] > '5') app_.on_messages_lost();  // it may have been a fill
-            return;
+            return false;
         }
         if (const auto v = m.get(tag::ApplVerID); v.data() != nullptr && (v.size() != 1 || v[0] < '7' || v[0] > '9')) {
-            if (consume(false, raw)) reject(*seq, type, kValueIncorrect, tag::ApplVerID, "unsupported ApplVerID");
-            return;
+            if (consume(false, raw)) reject(seq, type, kValueIncorrect, tag::ApplVerID, "unsupported ApplVerID");
+            return false;
         }
+        return true;
+    }
+
+    // An intact message in sequence.
+    void deliver(std::string_view raw, const Message& m, std::uint64_t seq) noexcept {
+        const std::string_view type = m.type();
         const char c = type.size() == 1 ? type[0] : '\0';
         switch (c) {
             case '0': (void)consume(false, raw); return;
             case '1':
                 if (!consume(false, raw)) return;
                 if (const auto id = m.get(tag::TestReqID); clean(id)) admin("0", [&](Encoder& e) { e.str(tag::TestReqID, id.substr(0, 100)); });
-                else reject(*seq, type, kRequiredTagMissing, tag::TestReqID, "TestReqID missing or invalid");
+                else reject(seq, type, kRequiredTagMissing, tag::TestReqID, "TestReqID missing or invalid");
                 return;
-            case '2': if (consume(false, raw)) on_resend_request(m, *seq); return;
+            case '2': if (consume(false, raw)) on_resend_request(m, seq); return;
             case '3':
                 if (!consume(false, raw)) return;
                 if (const auto ref = parse_uint(m.get(tag::RefSeqNum))) not_delivered(*ref, true);
                 return;
-            case '4': on_gap_fill(raw, m, *seq); return;
+            case '4': on_gap_fill(raw, m, seq); return;
             case '5': if (consume(false, raw)) logout_reply(); return;
             default: break;
         }

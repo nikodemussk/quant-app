@@ -1,4 +1,4 @@
-package com.quantapp.warm.web;
+package com.quantapp.warm.json;
 
 import java.util.*;
 

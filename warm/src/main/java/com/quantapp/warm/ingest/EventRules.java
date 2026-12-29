@@ -1,7 +1,6 @@
 package com.quantapp.warm.ingest;
 
 import com.quantapp.warm.ingest.InfoEvent.Kind;
-import com.quantapp.warm.ingest.social.AttentionMonitor;
 
 import java.util.*;
 

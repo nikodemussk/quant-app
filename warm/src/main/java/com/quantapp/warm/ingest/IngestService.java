@@ -1,6 +1,6 @@
 package com.quantapp.warm.ingest;
 
-import com.quantapp.warm.web.Json;
+import com.quantapp.warm.json.Json;
 
 import java.io.BufferedWriter;
 import java.io.IOException;

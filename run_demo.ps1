@@ -14,7 +14,7 @@ cmake -S . -B build-demo -G "Visual Studio 17 2022" -A x64 -DQA_TESTS=OFF; Check
 cmake --build build-demo --config Release --target mm_engine synth_market; Check "C++ build"
 $src = Get-ChildItem -Recurse warm\src\main\java -Filter *.java | ForEach-Object { Resolve-Path -Relative $_.FullName }
 javac --release 21 -d "$out\classes" $src; Check "javac"
-jar --create --file "$out\quant-warm.jar" --main-class com.quantapp.warm.app.WarmApp -C "$out\classes" .; Check "jar"
+jar --create --file "$out\quant-warm.jar" --main-class com.quantapp.warm.app.Bootstrap -C "$out\classes" .; Check "jar"
 & build-demo\Release\synth_market.exe --root $data --seed $Seed; Check "generator"
 @("date,time,zone,scope,kind,level,before_min,after_min,title",
   "2020-01-02,10:00,America/New_York,ALL,MACRO,2,1,3,Synthetic macro release (invented for the demo)") | Set-Content -Encoding ascii "$run\replay_events.csv"

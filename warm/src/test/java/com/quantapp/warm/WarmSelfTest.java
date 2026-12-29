@@ -4,12 +4,13 @@ import com.quantapp.warm.control.AuditLog;
 import com.quantapp.warm.control.ControlPlane;
 import com.quantapp.warm.ingest.*;
 import com.quantapp.warm.ipc.MappedRing;
+import com.quantapp.warm.ipc.RingCommands;
 import com.quantapp.warm.ipc.Wire;
 import com.quantapp.warm.model.Model.*;
 import com.quantapp.warm.position.PositionKeeper;
 import com.quantapp.warm.risk.RiskAggregator;
 import com.quantapp.warm.tickstore.TickStore;
-import com.quantapp.warm.web.Json;
+import com.quantapp.warm.json.Json;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -77,7 +78,7 @@ public final class WarmSelfTest {
     static void fourEyes(Path tmp) throws Exception {
         MappedRing ring = MappedRing.create(tmp.resolve("ctl4.ring"), 1 << 16);
         AuditLog audit = new AuditLog(tmp.resolve("audit4.log"));
-        ControlPlane cp = new ControlPlane(ring, audit);
+        ControlPlane cp = new ControlPlane(new RingCommands(ring), audit);
         Params p = sample();
         // Lowering a limit or tuning the strategy applies at once.
         Object r = cp.changeParams("alice", 0, "INTC", p, Map.of("maxPosition", 500.0, "gamma", 0.1), "tighten");
@@ -220,12 +221,12 @@ public final class WarmSelfTest {
     static void ingest(Path tmp) throws Exception {
         long now = java.time.Instant.parse("2026-11-13T15:00:00Z").toEpochMilli();
         // SEC EDGAR
-        var ciks = Sources.Edgar.parseTickers("{\"0\":{\"cik_str\":50863,\"ticker\":\"INTC\",\"title\":\"INTEL CORP\"},\"1\":{\"cik_str\":2488,\"ticker\":\"AMD\",\"title\":\"ADVANCED MICRO DEVICES INC\"}}");
+        var ciks = Edgar.parseTickers("{\"0\":{\"cik_str\":50863,\"ticker\":\"INTC\",\"title\":\"INTEL CORP\"},\"1\":{\"cik_str\":2488,\"ticker\":\"AMD\",\"title\":\"ADVANCED MICRO DEVICES INC\"}}");
         check(ciks.get("INTC") == 50863L && ciks.get("AMD") == 2488L, "EDGAR ticker map");
         String sub = "{\"cik\":\"50863\",\"filings\":{\"recent\":{\"accessionNumber\":[\"0000050863-26-000101\",\"0000050863-26-000100\",\"0000050863-26-000001\"],"
                 + "\"form\":[\"8-K\",\"4\",\"10-Q\"],\"acceptanceDateTime\":[\"2026-11-13T14:58:30.000Z\",\"2026-11-13T14:50:00.000Z\",\"2026-08-01T20:05:00.000Z\"],"
                 + "\"primaryDocument\":[\"intc-8k.htm\",\"form4.xml\",\"intc-10q.htm\"],\"items\":[\"2.02,9.01\",\"\",\"\"],\"primaryDocDescription\":[\"8-K\",\"FORM 4\",\"10-Q\"]}}}";
-        List<InfoEvent> f = Sources.Edgar.parseSubmissions(sub, "INTC", 50863, now, 24 * 3_600_000L);
+        List<InfoEvent> f = Edgar.parseSubmissions(sub, "INTC", 50863, now, 24 * 3_600_000L);
         check(f.size() == 2 && f.get(0).detail().contains("|hot") && f.get(0).material() && !f.get(1).material(), "EDGAR: recent filings only; 8-K item 2.02 is hot, a Form 4 is not material");
         check(f.get(0).url().equals("https://www.sec.gov/Archives/edgar/data/50863/000005086326000101/intc-8k.htm"), "EDGAR document link: " + f.get(0).url());
         // Nasdaq halts
@@ -233,24 +234,24 @@ public final class WarmSelfTest {
                 + "<item><title>AMD</title><ndaq:HaltDate>11/13/2026</ndaq:HaltDate><ndaq:HaltTime>09:45:10</ndaq:HaltTime><ndaq:IssueSymbol>AMD</ndaq:IssueSymbol><ndaq:ReasonCode>LUDP</ndaq:ReasonCode><ndaq:ResumptionDate>11/13/2026</ndaq:ResumptionDate><ndaq:ResumptionTradeTime>09:50:10</ndaq:ResumptionTradeTime></item>"
                 + "<item><title>MU</title><ndaq:HaltDate>11/13/2026</ndaq:HaltDate><ndaq:HaltTime>09:58:00</ndaq:HaltTime><ndaq:IssueSymbol>MU</ndaq:IssueSymbol><ndaq:ReasonCode>T1</ndaq:ReasonCode><ndaq:ResumptionDate></ndaq:ResumptionDate><ndaq:ResumptionTradeTime></ndaq:ResumptionTradeTime></item>"
                 + "<item><title>ZZZZ</title><ndaq:IssueSymbol>ZZZZ</ndaq:IssueSymbol><ndaq:HaltDate>11/13/2026</ndaq:HaltDate><ndaq:HaltTime>09:58:00</ndaq:HaltTime><ndaq:ReasonCode>T1</ndaq:ReasonCode></item></channel></rss>";
-        List<InfoEvent> h = Sources.Halts.parse(halts, Set.of("AMD", "MU"), now);
+        List<InfoEvent> h = Halts.parse(halts, Set.of("AMD", "MU"), now);
         check(h.size() == 3 && h.get(0).kind() == InfoEvent.Kind.HALT && h.get(1).kind() == InfoEvent.Kind.RESUME && h.get(2).symbol().equals("MU"), "halts feed: halt + resume for AMD, open halt for MU, other symbols ignored");
         check(h.get(0).publishedMs() == java.time.ZonedDateTime.of(2026, 11, 13, 9, 45, 10, 0, java.time.ZoneId.of("America/New_York")).toInstant().toEpochMilli(), "halt time read as New York time");
         // GDELT
         String gd = "{\"articles\":[{\"url\":\"https://example.com/a\",\"title\":\"Pfizer shares plunge after FDA probe, guidance cut\",\"seendate\":\"20261113T145500Z\",\"domain\":\"example.com\",\"language\":\"English\"},"
                 + "{\"url\":\"https://example.com/b\",\"title\":\"Pfizer opens new campus\",\"seendate\":\"20261113T140000Z\",\"domain\":\"example.com\"}]}";
-        List<InfoEvent> g = Sources.Gdelt.parse(gd, "PFE", now);
+        List<InfoEvent> g = Gdelt.parse(gd, "PFE", now);
         check(g.size() == 2 && g.get(0).sentiment() < 0 && g.get(0).material() && !g.get(1).material() && g.get(0).publishedMs() == now - 5 * 60_000L, "GDELT: two headlines, the first negative and material");
-        check(Sources.Gdelt.parse("Please limit requests to one every 5 seconds", "PFE", now).isEmpty(), "GDELT plain-text error is not an exception");
+        check(Gdelt.parse("Please limit requests to one every 5 seconds", "PFE", now).isEmpty(), "GDELT plain-text error is not an exception");
         // RSS and Atom
         String rss = "<rss version=\"2.0\"><channel><item><title>Federal Reserve issues FOMC statement</title><link>https://www.federalreserve.gov/x.htm</link><guid>g1</guid><pubDate>Fri, 13 Nov 2026 14:59:00 GMT</pubDate></item></channel></rss>";
-        List<InfoEvent> r = Sources.Rss.parse(rss, "fed-press", InfoEvent.Kind.MACRO, Map.of(), now);
+        List<InfoEvent> r = Rss.parse(rss, "fed-press", InfoEvent.Kind.MACRO, Map.of(), now);
         check(r.size() == 1 && r.get(0).marketWide() && r.get(0).publishedMs() == now - 60_000L && r.get(0).material(), "RSS item parsed as a market-wide macro event");
         String atom = "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><title>Intel to acquire startup</title><link href=\"https://x.example/1\"/><id>tag:1</id><updated>2026-11-13T14:59:30Z</updated></entry></feed>";
-        List<InfoEvent> at = Sources.Rss.parse(atom, "newsroom", InfoEvent.Kind.NEWS, Map.of("INTC", "Intel"), now);
+        List<InfoEvent> at = Rss.parse(atom, "newsroom", InfoEvent.Kind.NEWS, Map.of("INTC", "Intel"), now);
         check(at.size() == 1 && at.get(0).symbol().equals("INTC") && at.get(0).url().equals("https://x.example/1") && at.get(0).material(), "Atom entry tagged INTC and material (acquire)");
         boolean refused = false;
-        try { Sources.xml("<?xml version=\"1.0\"?><!DOCTYPE r [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><r>&x;</r>"); } catch (Exception e) { refused = true; }
+        try { Feeds.xml("<?xml version=\"1.0\"?><!DOCTYPE r [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><r>&x;</r>"); } catch (Exception e) { refused = true; }
         check(refused, "a feed with a DOCTYPE (XXE attempt) is refused");
         check(Sentiment.score("Company beats estimates, raises outlook").sentiment() > 0 && Sentiment.score("Tax liability note").sentiment() == 0, "sentiment word list");
 
@@ -286,7 +287,7 @@ public final class WarmSelfTest {
         Path cal = tmp.resolve("cal.csv");
         Files.writeString(cal, "date,time,zone,scope,kind,level,before_min,after_min,title\n2019-01-30,14:00,America/New_York,ALL,MACRO,2,2,5,FOMC statement\n");
         long[] clock = {fomc - 10 * 60_000L};
-        Sources.Calendar c = new Sources.Calendar("replay-calendar", Sources.Calendar.load(cal), () -> clock[0]);
+        com.quantapp.warm.ingest.Calendar c = new com.quantapp.warm.ingest.Calendar("replay-calendar", com.quantapp.warm.ingest.Calendar.load(cal), () -> clock[0]);
         IngestService svc = new IngestService(List.of(c), tmp.resolve("events"));
         svc.pollOnce(c, 0);
         check(svc.drain().isEmpty(), "calendar: nothing ten minutes before");
@@ -305,7 +306,7 @@ public final class WarmSelfTest {
         // The events operator can set overlays and nothing else
         MappedRing ring = MappedRing.create(tmp.resolve("ctl-ev.ring"), 1 << 16);
         AuditLog audit = new AuditLog(tmp.resolve("audit-ev.log"));
-        ControlPlane cp = new ControlPlane(ring, audit);
+        ControlPlane cp = new ControlPlane(new RingCommands(ring), audit);
         check(cp.overlay("events", 0, "INTC", 2, 0, "8-K").status() == ControlPlane.Status.SENT, "the information layer can set an overlay");
         expectThrows(() -> cp.enable("events", 0, "INTC", true), "system", "it cannot switch quoting on");
         expectThrows(() -> cp.rearm("events", "x"), "person", "it cannot re-arm");

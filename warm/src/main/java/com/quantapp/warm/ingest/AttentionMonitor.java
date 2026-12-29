@@ -1,4 +1,4 @@
-package com.quantapp.warm.ingest.social;
+package com.quantapp.warm.ingest;
 
 import java.util.ArrayDeque;
 import java.util.HashMap;

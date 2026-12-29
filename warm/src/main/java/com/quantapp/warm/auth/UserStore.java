@@ -1,6 +1,6 @@
 package com.quantapp.warm.auth;
 
-import com.quantapp.warm.web.Json;
+import com.quantapp.warm.json.Json;
 
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;

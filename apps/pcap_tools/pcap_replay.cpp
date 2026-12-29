@@ -18,7 +18,7 @@
 #include "adapters/inbound/itch/itch_events.hpp"
 #include "adapters/inbound/moldudp64/moldudp64.hpp"
 #include "adapters/inbound/pcap/pcap.hpp"
-#include "apps/backtest/replay.hpp"
+#include "apps/simulation/replay.hpp"
 
 using namespace qa;
 

@@ -5,6 +5,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 rm -rf out/classes out/test-classes && mkdir -p out/classes out/test-classes
 javac --release 21 -Xlint:all -Werror -d out/classes $(find src/main/java -name '*.java')
-jar --create --file out/quant-warm.jar --main-class com.quantapp.warm.app.WarmApp -C out/classes .
+jar --create --file out/quant-warm.jar --main-class com.quantapp.warm.app.Bootstrap -C out/classes .
 javac --release 21 -cp out/classes -d out/test-classes $(find src/test/java -name '*.java')
 echo "built out/quant-warm.jar"

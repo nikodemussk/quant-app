@@ -1,4 +1,7 @@
-package com.quantapp.warm.ingest;
+package com.quantapp.warm.app;
+
+import com.quantapp.warm.ingest.InfoEvent;
+import com.quantapp.warm.ingest.Source;
 
 import java.util.HashMap;
 import java.util.List;
@@ -6,7 +9,7 @@ import java.util.Map;
 
 /**
  * Polls every configured source once and prints what came back: the first live test of the feeds on this PC.
- *   java -cp bin\warm\quant-warm.jar com.quantapp.warm.ingest.IngestCheck [--sec-user-agent "Your Name you@example.com"]
+ *   java -cp bin\warm\quant-warm.jar com.quantapp.warm.app.IngestCheck [--sec-user-agent "Your Name you@example.com"]
  * Sources that rotate through companies (EDGAR, GDELT) are polled three times.
  */
 public final class IngestCheck {
