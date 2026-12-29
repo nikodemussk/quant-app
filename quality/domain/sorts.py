@@ -16,7 +16,7 @@ SORTS = (Sort("operating profitability", "Portfolios_Formed_on_OP", "Hi 20", "Lo
          Sort("low investment", "Portfolios_Formed_on_INV", "Lo 20", "Hi 20", 0.70),
          Sort("book to market", "Portfolios_Formed_on_BE-ME", "Hi 20", "Lo 20", 0.35),
          Sort("low accruals", "Portfolios_Formed_on_AC", "Lo 20", "Hi 20", 0.75),
-         Sort("low net issuance", "Portfolios_Formed_on_NI", "Lo 20", "Hi 20", 0.60),
+         Sort("low net issuance", "Portfolios_Formed_on_NI", "< 0", "Hi 20", 0.60),
          Sort("cash flow to price", "Portfolios_Formed_on_CF-P", "Hi 20", "Lo 20", 0.45))
 
 

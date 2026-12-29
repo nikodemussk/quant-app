@@ -28,9 +28,12 @@ year's statements. Dead companies are included. Copyright Fama and French; downl
 | low investment (asset growth) | lowest | highest | 70% |
 | book to market | highest | lowest | 35% |
 | low accruals | lowest | highest | 75% |
-| low net issuance | lowest | highest | 60% |
+| low net issuance | companies that bought back more than they issued | highest fifth of the issuers | 60% |
 | cash flow to price | highest | lowest | 45% |
 | all six together | mean of the six | mean of the six | 57% |
+
+*Corrected after seeing training results, before any test result:* the plan first said "lowest fifth" for net issuance, but the library's fifths divide only the companies that
+issued shares, so that was a fifth of small issuers. The net buyers have a column of their own (number of firms and average issuance in the file confirm it).
 
 **Two forms, two choices.** *Long against short*: a dollar in the good fifth against a dollar in the bad one. *Long only, over the market*: the good fifth less the whole market,
 the form a small account can hold. For each form the candidate with the best Sharpe ratio after costs in **training, July 1963 to December 2014**, is chosen
