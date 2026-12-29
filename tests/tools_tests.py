@@ -139,6 +139,8 @@ class AgainstTheEngine(unittest.TestCase):
         os.makedirs(w)
         cfg = json.loads(slurp(os.path.join(ROOT, "tools", "frozen_config.json")))
         cfg["symbols"] = {"SYNTH": "C"}
+        cfg["flags"]["--tapes"] = w + "/tapes.csv"
+        spit(w + "/tapes.csv", "SYNTH,C\n")
         c, log = w + "/cfg.json", w + "/log.jsonl"
         spit(c, json.dumps(cfg))
         base = ("--config", c, "--log", log)

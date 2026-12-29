@@ -113,7 +113,7 @@ Synthetic profits say nothing about markets: on generated days the strategy even
 
 ## The frozen protocol
 
-`tools/frozen_config.json` holds round 7's desk: 45 names, 50 µs, 60 s impact, Nasdaq default rebates. `docs/fresh_days.jsonl` records
+`tools/frozen_config.json` holds the frozen desk (now round 8, see ROUND8.md; round 7 is kept in `tools/round7_config.json`). `docs/fresh_days.jsonl` records
 its hash, a fingerprint of the engine's behaviour in a built-in session, and the three days already spent. Then:
 
 ```bash

@@ -69,10 +69,10 @@ def main():
     ap.add_argument("--out", default="results/round8.json")
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()
-    with open(os.path.join(HERE, "frozen_config.json"), encoding="utf-8") as f:
-        frozen = json.load(f)
-    rebates = frozen["tape_rebate_usd"]
-    base = {**frozen["flags"], "--tape-rebates": ",".join(str(rebates[t]) for t in "ABC"), "--tapes": os.path.join(HERE, "tapes.csv")}
+    with open(os.path.join(HERE, "round7_config.json"), encoding="utf-8") as f:
+        round7 = json.load(f)
+    rebates = round7["tape_rebate_usd"]
+    base = {**round7["flags"], "--tape-rebates": ",".join(str(rebates[t]) for t in "ABC"), "--tapes": os.path.join(HERE, "tapes.csv")}
     results = {}
     if os.path.exists(a.out):
         with open(a.out, encoding="utf-8") as f:
@@ -84,7 +84,7 @@ def main():
                 done = results.setdefault(setting, {})
                 if day in done:
                     continue
-                paths = {s: os.path.join(a.data, day, s + "_ITCH50.bin") for s in frozen["symbols"]}
+                paths = {s: os.path.join(a.data, day, s + "_ITCH50.bin") for s in round7["symbols"]}
                 paths = {s: p for s, p in paths.items() if os.path.exists(p) and os.path.getsize(p)}
                 done[day] = dict(zip(paths, pool.map(lambda s: run_one(a.backtest, paths[s], s, {**base, **flags}), paths)))
                 with open(a.out, "w", encoding="utf-8") as f:

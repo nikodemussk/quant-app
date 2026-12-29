@@ -2,7 +2,7 @@
 
 ## Plan, written before any of these days was opened
 
-**Question.** Does the frozen round 7 desk (`tools/frozen_config.json`: 45 names, 50 µs, 60 s impact) make money on real days
+**Question.** Does the frozen round 7 desk (now `tools/round7_config.json`: 45 names, 50 µs, 60 s impact) make money on real days
 that nobody used to build it? It was chosen on 30 Jan, 30 Jul and 30 Dec 2019 and predicts $3,777 a day.
 
 **Control.** First rerun those three used days. They must reproduce the published round 7 results and the recorded journal

@@ -72,7 +72,7 @@ def run_symbol(binary, path, sym, out, flags):
     return load_run(prefix)
 
 
-def write_canary(path, seed=1, events=30_000):
+def write_canary(path, seed=3, events=400_000):
     """A deterministic one-tick market in ITCH 5.0. Python's random() is the same on every platform."""
     rnd, t, oid, px = random.Random(seed).random, 34_200 * 10**9, 0, 200_000
     book = {"B": {}, "S": {}}
@@ -121,15 +121,26 @@ def write_canary(path, seed=1, events=30_000):
                 del book[side][p]
 
 
+# The canary trades near $20, so limits meant for real names would never bind and a change in how the engine applies them
+# would go unnoticed. Each one in use gets a session of its own, tight enough to matter. (The daily stop has none: the canary
+# never loses. tests/portfolio_tests.cpp covers it.)
+CANARY_LIMITS = {"--select-max-price": "21.01", "--max-pos-usd": "8000"}
+
+
+def canary_sessions(flags):
+    flags = {k: v for k, v in flags.items() if k not in ("--tape-rebates", "--tapes")}  # an invented stock is listed on no tape
+    return [flags] + [{**flags, limit: tight} for limit, tight in CANARY_LIMITS.items() if limit in flags]
+
+
 def fingerprint(binary, flags):
-    """Hash of every fill the engine makes in the canary session."""
+    """(hash of every fill the engine makes in the canary sessions, number of fills)."""
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "c.bin")
         write_canary(path)
-        run = run_symbol(binary, path, "CANARY", tmp, flags)
-        if len(run.fills) < 50:
-            sys.exit("the built-in session produced too few fills to identify the engine")
-        return digest([[round(f.t * 1e9), f.sign, f.px, f.qty, f.maker] for f in run.fills]), len(run.fills)
+        sessions = [run_symbol(binary, path, "CANARY", tmp, f).fills for f in canary_sessions(flags)]
+    if len(sessions[0]) < 50:
+        sys.exit("the built-in session produced too few fills to identify the engine")
+    return digest([[[round(f.t * 1e9), f.sign, f.px, f.qty, f.maker] for f in fills] for fills in sessions]), sum(map(len, sessions))
 
 
 def data_id(files):
