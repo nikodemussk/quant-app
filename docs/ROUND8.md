@@ -1,0 +1,55 @@
+# Round 8: choose names live, size in money, stop early
+
+## Plan, written before any run of the new settings on real days
+
+**Why.** On 15 unseen days round 7 was not settled (2019 to 2021) and lost every day of December 2025
+([FRESH_DAYS.md](FRESH_DAYS.md)). A fixed list cannot notice that a name has stopped being a cheap one-tick name.
+
+**What changes.** Same 45 names, 50 µs, 60 s impact, same quoting. New, all off by default in the engine:
+- **Live selection** (`--select 1`): quote only while the average spread is near one tick and the queue is long enough.
+- **Price limit** (`--select-max-price`): sale fees and price moves grow with the share price; a one-cent spread does not.
+- **Size in money** (`--max-pos-usd 50000`): the position limit is $50,000, never more than 2,000 shares.
+- **Daily stop per name** (`--stop-loss-usd 250`): stops adding for the day and works the position down.
+
+**Data.** All 18 days are already spent, so nothing here is out of sample in the strict sense. The 2026 files stay unopened.
+
+**Grid, eight settings.** Price limit none, $100, $60, $40; pause on the name's own losing fills on or off. Spread limits (1.3 in, 1.6 out),
+depth limits, $50,000 and $250 are fixed in advance and not tuned.
+
+**Choice.** Highest mean daily net over the three eras, each era weighing the same: 2019 to Jan 2020 (8 days), 2021 (2), Dec 2025 (8).
+
+**Estimate of what the choice is worth.** Leave one era out: choose on the other two, score on the one left out. That number, not
+the best in-sample one, is the prediction to be tested on 2026.
+
+**Go or no go.** If the left-out December 2025 score is not above zero, the version is not worth a fresh test.
+
+## Results on the 18 spent days
+
+Mean net per day:
+
+| Setting | 2019 to Jan 2020 | 2021 | Dec 2025 | Eras equal |
+|---|---:|---:|---:|---:|
+| Round 7 | $2,793 | -$1,390 | -$30,290 | -$9,629 |
+| no price limit, fill rule | $1,631 | $2,688 | $1,140 | $1,819 |
+| no price limit, no fill rule | $1,233 | $1,975 | $803 | $1,337 |
+| **under $100, fill rule** | **$2,118** | **$3,390** | **$1,341** | **$2,283** |
+| under $100, no fill rule | $1,855 | $3,115 | $1,273 | $2,081 |
+| under $60, fill rule | $1,918 | $3,323 | $1,171 | $2,138 |
+| under $60, no fill rule | $1,804 | $3,321 | $1,129 | $2,085 |
+| under $40, fill rule | $1,129 | $1,219 | $614 | $988 |
+| under $40, no fill rule | $1,094 | $1,216 | $641 | $984 |
+
+- **Choice:** under $100 with the fill rule. Leaving out any one era, the other two choose the same setting.
+- **Go:** the left-out December 2025 score is $1,341 a day (95% t interval $936 to $1,745, eight days). All 18 days are positive.
+- **Do not read these intervals as proof.** The idea itself came from looking at these days.
+- **Rebates still matter.** Without any, the mean is $403 (2019 to 2020), $2,070 (2021) and $255 (Dec 2025) a day.
+- **Speed matters.** On six of the days (every third): 200 µs keeps every day positive, at 26% to 71% of the 50 µs result; at 1 ms four of six lose. A five
+  times longer impact half-life changes little.
+
+## Fresh test on 2026, planned before any of the files was downloaded
+
+- **Frozen:** `tools/frozen_config.json`, "round 8 desk". Prediction: $1,341 a day.
+- **Days:** every 2026 file on Nasdaq's server on 29 Dec 2026: 15 May, 18 May, 12 June. Up to two names may be missing (TWTR, ZNGA).
+- **Rules as before:** each day runs once through `tools/fresh_day.py`; every result is reported; nothing changes in between.
+- **Verdict:** mean daily net and its 95% t interval. Wholly above zero: supported. Wholly below: refuted. Otherwise: not settled.
+- **Expect little certainty.** With three days the interval is 2.5 standard deviations either way.

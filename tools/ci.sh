@@ -24,6 +24,7 @@ step "2/9 unit tests"
 fixdir=$(mktemp -d); ./build/fix_trials "${FIX_TRIALS:-300}" 1 "$fixdir"; rm -rf "$fixdir"
 ./build/ouch_trials --trials "${OUCH_TRIALS:-300}"
 QA_BUILD=build python3 tests/tools_tests.py
+python3 -m unittest longterm.tests.test_longterm
 
 step "3/9 hexagon rule (domain/ and application/ include no OS, socket or venue header)"
 python3 tools/check_domain_purity.py
@@ -85,6 +86,7 @@ step "8/9 warm path, console and the phase 4 gate"
 if command -v java >/dev/null && [ "$(java -version 2>&1 | awk -F'[".]' '/version/{print $2; exit}')" -ge 21 ]; then
   bash warm/build.sh
   java -cp warm/out/classes:warm/out/test-classes com.quantapp.warm.WarmSelfTest
+  java -cp warm/out/classes:warm/out/test-classes com.quantapp.warm.SocialTest
   tmp=$(mktemp -d)
   ./build/ipc_selftest write "$tmp"
   java -cp warm/out/classes:warm/out/test-classes com.quantapp.warm.WarmSelfTest codec "$tmp"

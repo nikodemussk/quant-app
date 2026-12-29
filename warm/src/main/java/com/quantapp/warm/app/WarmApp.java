@@ -104,6 +104,9 @@ public final class WarmApp implements AutoCloseable {
         for (InfoEvent e : ingest.drain()) {
             boolean acts = now > 0 && (live || (replay && REPLAY_SOURCE.equals(e.source())));
             if (acts) rules.onEvent(e, now);
+            tickStore.event(e.marketWide() ? "ALL" : e.symbol(), (e.publishedMs() > 0 ? e.publishedMs() : e.seenMs()) * 1_000_000L,
+                    "info_" + e.kind().name().toLowerCase(), e.source() + ": " + e.archivable().headline());
+            if (e.kind() == InfoEvent.Kind.SOCIAL) continue;  // too many for the list of recent news; a burst shows as an overlay
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("publishedMs", e.publishedMs());
             m.put("seenMs", e.seenMs());
@@ -116,8 +119,6 @@ public final class WarmApp implements AutoCloseable {
             m.put("material", e.material());
             m.put("acts", acts);
             push(info, 150, m);
-            tickStore.event(e.marketWide() ? "ALL" : e.symbol(), (e.publishedMs() > 0 ? e.publishedMs() : e.seenMs()) * 1_000_000L,
-                    "info_" + e.kind().name().toLowerCase(), e.source() + ": " + e.headline());
         }
         if (now <= 0 || "off".equals(actMode)) return;
         List<String> names = new ArrayList<>();

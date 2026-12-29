@@ -61,11 +61,12 @@ public final class Sources {
         return out;
     }
 
-    static long parseDate(String s) {
+    public static long parseDate(String s) {
         if (s == null || s.isBlank()) return 0;
         s = s.trim();
         try { return Instant.parse(s).toEpochMilli(); } catch (Exception ignored) { }
         try { return OffsetDateTime.parse(s).toInstant().toEpochMilli(); } catch (Exception ignored) { }
+        try { return OffsetDateTime.parse(s, DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssZ")).toInstant().toEpochMilli(); } catch (Exception ignored) { }  // +0000
         try { return ZonedDateTime.parse(s, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli(); } catch (Exception ignored) { }
         try { return LocalDateTime.parse(s, DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")).toInstant(ZoneOffset.UTC).toEpochMilli(); } catch (Exception ignored) { }
         return 0;

@@ -105,7 +105,7 @@ public final class IngestService implements AutoCloseable {
                 out = Files.newBufferedWriter(dir.resolve(d + ".jsonl"), StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 outDay = d;
             }
-            out.write(Json.write(e));
+            out.write(Json.write(e.archivable()));
             out.newLine();
             out.flush();
         } catch (IOException ex) {

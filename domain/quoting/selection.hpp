@@ -21,6 +21,8 @@ struct SelectionPolicy {
     bool enabled{false};
     double enter_spread_ticks{1.3}, exit_spread_ticks{1.6};
     double enter_depth{500.0}, exit_depth{300.0};   // shares at the touch, mean of the two sides
+    double max_price{0.0};                          // Price units; 0 = no limit. Sale fees and price moves grow with the
+                                                    // price, the one-cent spread does not. Back in 5% below the limit.
     double exit_markout_ticks{-0.1};                // quantity-weighted mean per share of the last window
     int min_fills{50};                              // never judge fewer fills than this (window: 2x)
     std::int64_t horizon_ns{5 * kNsPerSec};
@@ -60,13 +62,14 @@ public:
         }
         if (on_) {
             const bool toxic = scored_ >= p_.min_fills && markout_ticks() < p_.exit_markout_ticks;
-            if (toxic || spread_ > p_.exit_spread_ticks || depth_ < p_.exit_depth) {
+            if (toxic || spread_ > p_.exit_spread_ticks || depth_ < p_.exit_depth || (p_.max_price > 0 && mid_px > p_.max_price)) {
                 on_ = false;
                 ++switches_;
                 resume_ns_ = now.ns + p_.cooloff_ns;
                 scored_ = next_ = 0;  // a fresh judgement after the pause
             }
-        } else if (now.ns >= resume_ns_ && now.ns - first_ns_ >= p_.warmup_ns && spread_ < p_.enter_spread_ticks && depth_ > p_.enter_depth) {
+        } else if (now.ns >= resume_ns_ && now.ns - first_ns_ >= p_.warmup_ns && spread_ < p_.enter_spread_ticks && depth_ > p_.enter_depth &&
+                   (p_.max_price <= 0 || mid_px <= 0.95 * p_.max_price)) {
             on_ = true;
             ++switches_;
         }
