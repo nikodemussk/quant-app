@@ -55,7 +55,8 @@ public:
             case 'E':
             case 'C':
                 if (len < (h.type == 'E' ? kLenExecuted : kLenExecutedWithPrice)) return false;
-                return reduce(orders_.find(be64(m + 11)), be32(m + 19), ts, MarketEventType::Execute);
+                return reduce(orders_.find(be64(m + 11)), be32(m + 19), ts, MarketEventType::Execute,
+                              h.type == 'C' ? Price{be32(m + 32)} : Price::none());
             case 'X':
                 if (len < kLenCancel) return false;
                 return reduce(orders_.find(be64(m + 11)), be32(m + 19), ts, MarketEventType::PartialCancel);
@@ -116,12 +117,12 @@ public:
 
 private:
     // `o` is null for an order this source never saw: nothing to do, and not an error.
-    bool reduce(VenueOrder* o, std::uint32_t by, Timestamp ts, MarketEventType type) noexcept {
+    bool reduce(VenueOrder* o, std::uint32_t by, Timestamp ts, MarketEventType type, Price traded = Price::none()) noexcept {
         if (o == nullptr) return true;
         const std::uint32_t cut = by < o->shares ? by : o->shares;
         const Side side = o->side;
         const Price px = o->price();
-        sink_.on_event(MarketEvent{ts, type, side, px, Qty{cut}, o->ref});
+        sink_.on_event(MarketEvent{ts, type, side, px, Qty{cut}, o->ref, traded});
         o->shares -= cut;
         if (o->shares == 0) orders_.erase(o);
         sink_.on_level_delta(side, px, Qty{-static_cast<std::int64_t>(cut)});

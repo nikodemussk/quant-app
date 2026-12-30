@@ -123,6 +123,7 @@ inline void read_fees(const Args& a, FeeSchedule& f) {
 
 inline void read_venue(const Args& a, SimVenueConfig& v) {
     v.fifo_queue = a.text("--queue-model", "fifo") == "fifo";
+    v.legacy_fills = a.on("--legacy-fills", "0");  // the wrong fills of results before 30 December 2026
     v.impact_half_life_s = a.number("--impact-half-life-s", "0");  // displaced-liquidity impact model
     v.order_latency_ns = a.micros("--latency-us", "50");
     v.report_latency_ns = a.micros("--report-latency-us", "25");

@@ -39,8 +39,8 @@
   "B": 0.0018,
   "C": 0.0013
  },
- "predicted_net_usd_per_day": 1341,
- "prediction_source": "docs/ROUND8.md: December 2025, scored with settings chosen on the other eras",
+ "predicted_net_usd_per_day": -2037,
+ "prediction_source": "docs/FILL_ERROR.md: mean of the eight days of 2019 and January 2020 with the corrected simulator",
  "symbols": {
   "INTC": "C",
   "CSCO": "C",

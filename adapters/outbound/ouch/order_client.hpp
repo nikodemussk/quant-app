@@ -199,6 +199,7 @@ private:
                 }
                 if (m.code == 'D' || m.shares.v == 0) { finish(orders_.find(m.token), ts, ExecType::Cancelled); return; }
                 if (!expected && x.owner.v != 0) { ++late_; cancel_now(m.token); }
+                else if (x.cancel_wanted) cancel_now(m.token);  // the cancel sent before named the old token: nothing at the exchange
                 return;
             }
             case T::Canceled: {

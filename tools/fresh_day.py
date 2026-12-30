@@ -106,7 +106,18 @@ def write_canary(path, seed=3, events=400_000):
             level = book[side][p]
             if len(book[side]) == 1 and len(level) == 1:  # never empty a side
                 continue
-            if u > 0.72:  # a trade against the front of the queue
+            if u > 0.97:  # an order displayed a tick away from the price it trades at; or one never displayed at all
+                o = level[-1]
+                better = p + 100 if side == "B" else p - 100
+                if u > 0.985:
+                    msg(b"P", struct.pack(">QcI", 0, b"B", 100) + b"CANARY  " + struct.pack(">IQ", better, 1))
+                    continue
+                q = min(o[1], 100)
+                o[1] -= q
+                msg(b"C", struct.pack(">QIQcI", o[0], q, 1, b"Y", better))
+                if o[1] == 0:
+                    level.pop()
+            elif u > 0.72:  # a trade against the front of the queue
                 o = level[0]
                 q = min(o[1], 100 * (1 + int(rnd() * 5)))
                 o[1] -= q

@@ -102,6 +102,7 @@ private:
         if (mm.enabled() && !mm.killed() && mm.feed_ok() && mm.caution() < 2) flags |= ipc::kFlagQuoting;
         if (mm.caution() == 1) flags |= ipc::kFlagCaution;
         if (mm.caution() >= 2) flags |= ipc::kFlagEventPause;
+        if (mm.flattening()) flags |= ipc::kFlagFlattening;
         if (mm.killed()) flags |= ipc::kFlagKilled;
         if (mm.feed_ok()) flags |= ipc::kFlagFeedOk;
         if (rs.session_over()) flags |= ipc::kFlagSessionOver;

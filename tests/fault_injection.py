@@ -72,6 +72,7 @@ def size(path):
 def read_journal(raw, n=None):
     """Fills per symbol, last exchange time, bytes of whole records. Written from the format, not from the C++."""
     fills, last_ts, off = {i: [] for i in range(n or len(SYMS))}, 0, 64
+    first = {}  # every engine starts its order ids at the clock, so they are compared from the first one on
     while off + 24 <= len(raw):
         ln, crc, _seq, typ, sym, _ = struct.unpack_from("<IIQHHI", raw, off)
         if ln < 24 or off + ln > len(raw) or zlib.crc32(raw[off + 8:off + ln]) != crc:
@@ -79,8 +80,10 @@ def read_journal(raw, n=None):
         if typ == 2:
             ts, px, qty, fee, _after, oid, kind, side, detail = struct.unpack_from("<qqqqqQBBB", raw, off + 24)
             last_ts = max(last_ts, ts)
+            if oid:
+                first.setdefault(sym, oid)
             if kind == 4:
-                fills[sym].append((ts, oid, side, detail, px, qty, fee))
+                fills[sym].append((ts, oid - first[sym], side, detail, px, qty, fee))
         elif typ in (3, 4, 5, 6):
             last_ts = max(last_ts, struct.unpack_from("<q", raw, off + 24)[0])
         off += ln

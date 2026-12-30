@@ -47,6 +47,7 @@ public:
 
     // `old_control` = the control ring already existed, so it may hold commands written while no engine was running.
     void run(bool old_control) {
+        for (auto& s : syms_) s.rs->market_maker().continue_ids_after(first_order_id());
         const bool killed_while_down = old_control && refuse_stale_commands();
         if (journal_.recovering()) {
             recover();
@@ -157,6 +158,8 @@ private:
 
     void snapshot(TradedSymbol& s, std::int64_t wall, bool force) {
         persist(s);
+        // Which kill it is goes out before the kill itself: a re-arm names it.
+        if (s.rs->market_maker().killed() && kill_id() != sent_kill_id_) heartbeat(wall, false);
         tel_.snapshot(s, now_, wall, force);
     }
 
@@ -167,6 +170,7 @@ private:
         (void)tel_.send(ipc::MsgType::Heartbeat, ipc::Heartbeat{now_, wall, speed_, progress, static_cast<std::int64_t>(processed_),
                         any_killed() ? 1u : 0u, done ? 1u : 0u, kill_id()});
         journal_.progress(now_, processed_);
+        sent_kill_id_ = kill_id();
         last_heartbeat_ = wall;
     }
 
@@ -196,6 +200,10 @@ private:
     }
 
     [[nodiscard]] std::int64_t round_trip() const noexcept { return opt_.trading.venue.order_latency_ns + opt_.trading.venue.report_latency_ns; }
+
+    // An engine before this one may have sent orders that no journal here shows: it died before the flush, or its session
+    // was another one. The clock is beyond them all: ten ids a millisecond, which no engine sends.
+    [[nodiscard]] static std::uint64_t first_order_id() { return static_cast<std::uint64_t>(wall_ns() / 1'000'000) * 10; }
 
     [[nodiscard]] bool any_killed() const { return std::ranges::any_of(syms_, [](const TradedSymbol& s) { return s.rs->market_maker().killed(); }); }
 
@@ -262,7 +270,12 @@ private:
     // Decodes the command, runs it and answers: a command returns why it was refused, or null.
     template <class Command, class F>
     bool with(const std::uint8_t* p, std::size_t n, F&& run) {
-        if (n < sizeof(Command)) return false;
+        if (n < sizeof(Command)) {  // a warm path of another version: say so
+            std::uint64_t seq = 0;
+            if (n >= sizeof seq) std::memcpy(&seq, p, sizeof seq);
+            tel_.ack(seq, now_, "message too short: versions differ");
+            return false;
+        }
         Command c;
         std::memcpy(&c, p, sizeof c);
         const char* refused = run(c);
@@ -310,14 +323,15 @@ private:
     }
 
     const char* flatten(const ipc::CmdFlatten& c) {
+        int left = 0;
         for_symbol(c.sym_id, [&](TradedSymbol& s) {
             set_operator(s, false);
             (void)s.rs->market_maker().flatten(Timestamp{now_});
-            // Our quotes come back in the first round trip, the position goes in the second.
-            s.rs->pump(Timestamp{now_ + round_trip()});
-            s.rs->pump(Timestamp{now_ + 2 * round_trip()});
+            // The market's next messages bring our quotes back and carry the position out. After the last one it is up to us.
+            for (int i = 1; next_symbol() == nullptr && i <= 2; ++i) s.rs->pump(Timestamp{now_ + i * round_trip()});
+            left += next_symbol() == nullptr && s.rs->market_maker().position().shares().v != 0;
         });
-        return nullptr;
+        return left != 0 ? "not flat: nobody left to trade with" : nullptr;
     }
 
     const char* set_overlay(const ipc::CmdSetOverlay& c) {
@@ -390,7 +404,7 @@ private:
         s.fills_high = s.fills.size();
         s.journal_position = r.position;
         auto& mm = s.rs->market_maker();
-        mm.restore(p, ejournal::id_after_crash(r.last_id, wall_ns() / 1'000'000));
+        mm.restore(p, std::max(r.last_id, first_order_id()));
         if (r.has_params) apply(mm, r.params, Timestamp{now_});
         s.rs->set_operator_enabled(r.operator_on, Timestamp{now_});
         mm.set_overlay(static_cast<int>(r.overlay), r.bias, Timestamp{now_});
@@ -426,6 +440,7 @@ private:
     std::int64_t pace_wall0_{0}, pace_ts0_{0};
     std::uint64_t processed_{0};
     double expected_messages_{0};
+    std::uint64_t sent_kill_id_{0};  // in the last heartbeat
     std::int64_t last_heartbeat_{0};
     std::uint8_t kill_cause_{0};
     std::uint64_t first_kill_id_{static_cast<std::uint64_t>(wall_ns() / 1'000'000)};

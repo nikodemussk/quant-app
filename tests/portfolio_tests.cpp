@@ -279,6 +279,30 @@ TEST(ScheduledFlatten, PolicyWhileKilled) {
     EXPECT_EQ(killed_session(false, hms(16, 1, 0), hms(16, 5, 0)), 200);    // re-armed after the close: it does not
 }
 
+// A kill while the scheduled flatten waits for its cancels takes it back; an engine that may flatten while killed goes on.
+TEST(ScheduledFlatten, AKillWhileItWaitsDoesNotStopIt) {
+    for (const bool when_killed : {true, false}) {
+        BacktestConfig b;
+        b.mm = Rig::config();
+        b.session.start_quoting_ns = us(500).ns;
+        b.session.stop_quoting_ns = b.session.flatten_ns = us(5'000).ns;
+        b.session.flatten_when_killed = when_killed;
+        ReplaySession s(b);
+        const auto message = [&](long t) { s.pump(us(t)); s.on_message_end(us(t)); };
+        s.on_level(Side::Buy, Price{kBid}, Qty{1000});
+        s.on_level(Side::Sell, Price{kAsk}, Qty{1000});
+        message(1'000); message(1'150);
+        s.on_event({us(1'200), MarketEventType::Execute, Side::Buy, Price{kBid - 100}, Qty{200}, 999});
+        message(1'300); message(4'990);
+        ASSERT_EQ(s.market_maker().position().shares().v, 200);
+        message(5'000);
+        ASSERT_TRUE(s.market_maker().flattening());
+        s.market_maker().trip_kill_switch(us(5'010));
+        for (long t = 5'100; t < 9'000; t += 100) message(t);
+        EXPECT_EQ(s.market_maker().position().shares().v, when_killed ? 0 : 200);
+    }
+}
+
 TEST(ScheduledFlatten, OperatorFlattenWorksWhileKilled) {
     Rig r;
     ASSERT_EQ(r.buy(us(1'000)), 200);
@@ -313,6 +337,64 @@ TEST(Flatten, WaitsForOurQuotesAndNeverSellsTwice) {
         EXPECT_FALSE(r.mm.flattening());
         EXPECT_EQ(count(r, JournalKind::OrderSent), orders + (filled < 200));
     }
+}
+
+TEST(Flatten, NeedsOnlyTheSideItTradesWithAndWaitsForIt) {
+    for (const bool bids : {true, false}) {
+        Rig r;
+        ASSERT_EQ(r.buy(us(1'000)), 200);
+        r.run(us(2'000));
+        const Price gone{bids ? kAsk : kBid};
+        r.level(bids ? Side::Sell : Side::Buy, gone.v, 0);
+        r.mm.enable(false, us(2'100));
+        (void)r.mm.flatten(us(2'100));
+        r.run(us(2'500));
+        r.run(us(3'000));
+        EXPECT_EQ(r.mm.position().shares().v, bids ? 0 : 200);
+        EXPECT_EQ(r.mm.flattening(), !bids);
+        r.level(bids ? Side::Sell : Side::Buy, gone.v, 1000);
+        r.mm.on_book_changed(us(4'000));
+        r.run(us(4'500));
+        EXPECT_EQ(r.mm.position().shares().v, 0);
+        EXPECT_FALSE(r.mm.flattening());
+    }
+}
+
+TEST(Flatten, WhatAThinBookLeavesGoesWhenTheTouchMovesAndNotForever) {
+    Rig r;
+    ASSERT_EQ(r.buy(us(1'000)), 200);
+    r.run(us(2'000));
+    r.level(Side::Buy, kBid, 0);
+    r.level(Side::Buy, kBid - 100, 1);
+    r.mm.enable(false, us(2'100));
+    (void)r.mm.flatten(us(2'100));
+    const auto orders = count(r, JournalKind::OrderSent);
+    for (int i = 1; i <= 20; ++i) {
+        r.run(us(2'100 + i * 1'000));
+        r.level(Side::Buy, kBid - 100, 1 + i % 2);
+        r.mm.on_book_changed(us(2'200 + i * 1'000));
+    }
+    EXPECT_GT(r.mm.position().shares().v, 0);
+    EXPECT_FALSE(r.mm.flattening());
+    EXPECT_EQ(count(r, JournalKind::OrderSent), orders + decltype(Rig::mm)::kFlattenTries);
+}
+
+TEST(Flatten, AHedgeInFlightIsPartOfWhatGoes) {
+    auto c = Rig::config();
+    c.count_in_flight = true;
+    c.hedge_max_position = Qty{2'000};
+    Rig r(c);
+    ASSERT_EQ(r.buy(us(1'000)), 200);
+    r.mm.enable(false, us(1'500));  // a hedge must not meet our own quotes
+    r.run(us(2'000));
+    r.mm.enable(true, us(2'000));
+    ASSERT_TRUE(r.mm.hedge(500, us(2'000)));
+    r.mm.enable(false, us(2'010));
+    (void)r.mm.flatten(us(2'010));
+    r.run(us(2'500));
+    r.run(us(3'000));
+    EXPECT_EQ(r.mm.position().shares().v, 0);
+    EXPECT_EQ(r.mm.hedge_shares(), 0);
 }
 
 TEST(Flatten, IsTakenBackByEnableAndByKill) {

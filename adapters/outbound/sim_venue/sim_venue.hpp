@@ -39,6 +39,9 @@ namespace qa {
 
 struct SimVenueConfig {
     bool fifo_queue{true};
+    // Results before 30 December 2026 were made with this on. It fills us from trades that never reached our price: an order
+    // displayed at our price that traded at a better one (ITCH 'C'), a third of all fills. Only to reproduce them.
+    bool legacy_fills{false};
     double impact_half_life_s{0.0};  // > 0 switches the displaced-liquidity impact model on
     std::int64_t order_latency_ns{50 * kNsPerUs};   // decision -> order live at the venue (incl. feed delay)
     std::int64_t report_latency_ns{25 * kNsPerUs};  // venue -> our execution-report handler
@@ -124,6 +127,10 @@ public:
             switch (e.type) {
                 case EventType::Execute:
                     if (!same_side) break;
+                    if (!cfg_.legacy_fills && beyond(r, e.trade_price())) {  // it traded before the price got to us
+                        if (r.price == e.price && joined_before(e.order_id, r)) r.queue_ahead = std::max(0.0, r.queue_ahead - static_cast<double>(e.qty.v));
+                        break;
+                    }
                     if (r.price == e.price && cfg_.fifo_queue) {
                         if (joined_before(e.order_id, r)) {
                             // Ahead of us. Any excess over our estimate of the queue ahead (only possible if the
@@ -160,7 +167,10 @@ public:
                     }
                     break;
                 case EventType::ExecuteHidden:
-                    if (same_side && better) fill(r, Qty{std::min(e.qty.v, r.leaves.v)}, r.price, e.ts, false, FillReason::HiddenThrough);
+                    // The message does not say which side was hidden (it always says buy), and it does not matter: a trade at a
+                    // worse price than ours passed us, and at our price a displayed order goes before a hidden one.
+                    if (cfg_.legacy_fills ? same_side && better : !beyond(r, e.price) && (e.price != r.price || book_.level(r.side, r.price).v == 0))
+                        fill(r, Qty{std::min(e.qty.v, r.leaves.v)}, r.price, e.ts, false, FillReason::HiddenThrough);
                     break;
                 case EventType::PartialCancel:
                 case EventType::Delete:
@@ -182,7 +192,10 @@ public:
         std::erase_if(resting_, [](const Resting& r) { return !r.alive; });
         // A trade at a worse price means the market went through every better level: nothing displaced is left there.
         if (e.type == EventType::Execute && !phantom_.empty())
-            std::erase_if(phantom_, [&](const Phantom& p) { return p.side == e.side && (p.side == Side::Buy ? p.price > e.price : p.price < e.price); });
+            {
+            const Price at = cfg_.legacy_fills ? e.price : e.trade_price();
+            std::erase_if(phantom_, [&](const Phantom& p) { return p.side == e.side && (p.side == Side::Buy ? p.price > at : p.price < at); });
+        }
         if (cfg_.fifo_queue) {
             if (e.type == EventType::Submit) seq_of_[e.order_id] = ++seq_;
             else if (e.type == EventType::Delete) seq_of_.erase(e.order_id);
@@ -232,6 +245,8 @@ private:
         std::uint64_t join_seq{0};       // FIFO: every market order submitted up to now is ahead of us
         double phantom_ahead{0.0};       // impact model: displaced size ahead of this order
     };
+    // Better for a taker than our order: whoever traded there did not need us.
+    static bool beyond(const Resting& r, Price at) noexcept { return r.side == Side::Buy ? at > r.price : at < r.price; }
     struct Phantom { Side side; Price price; double qty; std::int64_t ts; };
 
     // Displaced size at a level now, after decay; nullptr when there is none.

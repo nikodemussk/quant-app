@@ -63,14 +63,6 @@ TEST(EngineJournal, RebuildsBooksAndUnprovenOrders) {
     EXPECT_FALSE(s.open.at(4).acked);
 }
 
-TEST(EngineJournal, IdsAfterACrashAreBeyondAnythingTheOldEngineSent) {
-    const std::int64_t day = 1'798'000'000'000;  // unix ms
-    EXPECT_GT(ejournal::id_after_crash(0, day), 0u);
-    EXPECT_GT(ejournal::id_after_crash(4, day + 1), ejournal::id_after_crash(4, day) + 9);  // two crashes, nothing flushed between
-    EXPECT_EQ(ejournal::id_after_crash(UINT64_MAX / 2, day), UINT64_MAX / 2);               // never backwards
-    EXPECT_LT(ejournal::id_after_crash(4, day), std::uint64_t{1} << 53);                    // exact in the console too
-}
-
 // Cut the file at every possible byte: always the state after some whole number of records, never an error.
 TEST(EngineJournal, EveryTruncationIsATornTail) {
     Tmp t;

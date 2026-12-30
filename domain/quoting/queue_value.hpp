@@ -58,7 +58,10 @@ public:
         if (!valid_ || e.side != side_) return;
         switch (e.type) {
             case MarketEventType::Execute:
-                if (e.price == price_) {
+                if (side_ == Side::Buy ? e.trade_price() > price_ : e.trade_price() < price_) {
+                    // Displayed at our price, traded at a better one: it says nothing about the orders in front of it.
+                    if (e.price == price_ && e.order_id <= last_ref_) ahead_ = std::max<std::int64_t>(0, ahead_ - e.qty.v);
+                } else if (e.price == price_) {
                     // An order from behind us trading means everything ahead is gone (our fill report is on its way).
                     ahead_ = e.order_id <= last_ref_ ? std::max<std::int64_t>(0, ahead_ - e.qty.v) : 0;
                 } else if (side_ == Side::Buy ? e.price < price_ : e.price > price_) {

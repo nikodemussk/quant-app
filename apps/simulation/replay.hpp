@@ -191,8 +191,12 @@ public:
             if (!stopped_) (void)mm_.send_on_close(static_cast<std::int64_t>(cfg_.session.auction_participation * expected), ts);
         }
         if (!flattened_ && t >= cfg_.session.flatten_ns) {
-            if (cfg_.session.flatten_when_killed || !mm_.killed()) { flattened_ = true; mm_.flatten(ts); }
-            else if (t >= cfg_.session.close_ns) flattened_ = true;  // too late: never trade after hours on a schedule
+            // Never after hours on a schedule. A kill takes a flatten back; it starts again if a killed engine may, or
+            // once re-armed.
+            if (t >= cfg_.session.close_ns && (mm_.killed() || mm_.flattening()) && !cfg_.session.flatten_when_killed) { mm_.stop_flattening(); flattened_ = true; }
+            else if (mm_.flattening()) {}
+            else if (flatten_kills_ == mm_.kills()) flattened_ = true;
+            else if (cfg_.session.flatten_when_killed || !mm_.killed()) { flatten_kills_ = mm_.kills(); mm_.flatten(ts); }
         }
         if (t >= next_timer_) {
             mm_.on_timer(ts);
@@ -216,8 +220,10 @@ public:
     }
 
     BacktestResult finish(Timestamp end) {
-        venue_.advance_to(end);
-        venue_.deliver(end, [this](const ExecutionReport& r) { on_report(r); });
+        for (int i = 0; i < 3; ++i) {  // a flatten sends its order when the cancels are confirmed
+            venue_.advance_to(end);
+            venue_.deliver(end, [this](const ExecutionReport& r) { on_report(r); });
+        }
         compute_metrics();
         return std::move(res_);
     }
@@ -325,6 +331,7 @@ private:
     std::int64_t last_t_{0};
     std::int64_t next_timer_{0};
     bool started_{false}, stopped_{false}, flattened_{false}, halted_{false}, auction_done_{false};
+    std::int64_t flatten_kills_{-1};  // kills so far when the scheduled flatten last began
     double spread_time_sum_{0}, two_sided_time_{0}, quoting_time_{0}, abs_pos_time_{0};
     double high_{0}, low_{1e300};
 };
