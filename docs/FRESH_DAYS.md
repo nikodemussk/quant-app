@@ -85,3 +85,12 @@ $11,318.18 in total, against $11,331 published (0.1% less).
 
 Do not trade this configuration. A next version has to be designed on days already used, frozen, and tested on the unopened 2026 files.
 That version is round 8; its test is in [ROUND8.md](ROUND8.md).
+
+## One more unseen day, 30 May 2019: plan, written before it was opened
+
+Nasdaq's server has this day in the folder of another exchange (PSX), which is why it was missed. Nobody has used it.
+
+- **Runs once** through `tools/fresh_day.py`, with the frozen round 8 desk. The result is reported whatever it is.
+- **Prediction:** the 2019 to January 2020 mean, $2,118 a day. The eight days behind it ranged widely, so one day cannot confirm or refute the desk.
+  Only a loss larger than any of the 21 days would count as a warning.
+- **A challenger** from the same week's search runs on it too, but only if the search has fixed one before this day is opened.
