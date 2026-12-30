@@ -9,6 +9,7 @@ Results are printed as lines `bug <tab> checker <tab> verdict <tab> seconds <tab
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,8 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bugs import BUGS, Bug, Edit  # noqa: E402
-from check import JOBS, LINK, ROOT, explain, fills, link, run_lean, sorted_lines, tla_states  # noqa: E402
+from bugs import BUGS, HARMLESS, Bug, Edit  # noqa: E402
+from check import JOBS, LINK, ROOT, explain, fills, link, quotes, race_free, run_lean, sorted_lines, tla_states  # noqa: E402
 from models import CLAIMS  # noqa: E402
 from tools import LEAN, TLA, lean, tlc  # noqa: E402
 
@@ -82,8 +83,8 @@ def in_cpp(b: Bug, gtest: Path) -> list[tuple[str, str, float, str]]:
                 rows.append((f"tests:{suite}", "caught", time.monotonic() - start, "does not compile: " + next((x for x in err.splitlines() if "error" in x), "")[-90:]))
                 continue
             ok, out = run(suite, "--gtest_brief=1")
-            failed = [x.split("] ")[1].split(" (")[0] for x in out.splitlines() if x.startswith("[  FAILED  ]") and "." in x and "(" in x]
-            rows.append((f"tests:{suite}", "missed" if ok else "caught", time.monotonic() - start, ", ".join(failed[:3]) or ("" if ok else out[-80:].strip())))
+            failed = re.findall(r"^\[  FAILED  \] (\w+\.\w+) \(", out, re.M)
+            rows.append((f"tests:{suite}", "missed" if ok else "caught", time.monotonic() - start, ", ".join(failed[:3]) or ("" if ok else "crashes or hangs")))
         start = time.monotonic()
         if (ROOT / "data/itch/subsets/20190730/CSCO_ITCH50.bin").exists():
             build("golden", ["tests/golden/golden_replay.cpp"])
@@ -102,6 +103,15 @@ def in_cpp(b: Bug, gtest: Path) -> list[tuple[str, str, float, str]]:
         r = subprocess.run([str(d / "formal_link"), "ledger"], input=f, capture_output=True, text=True)
         if r.stdout != run_lean("Ledger.lean", f):
             found.append("books")
+        q = quotes(2_000, 7)
+        r = subprocess.run([str(d / "formal_link"), "prices"], input=q, capture_output=True, text=True)
+        if r.stdout != run_lean("Contract.lean", q, "prices"):
+            found.append("prices")
+        for part in ("rings", "journal"):
+            if not run("formal_link", part)[0]:
+                found.append(part)
+        if any(e[0].startswith("platform/") for e in b.cpp) and not race_free([f"-I{d}/src", f"-I{ROOT}"])[0]:
+            found.append("ThreadSanitizer")
         if not run("formal_link", "random", "1000", "1")[0]:
             found.append("random sessions")
         if not run("formal_link", "findings")[0]:
@@ -147,6 +157,9 @@ def main() -> int:
             jobs = [(b, "TLA+", in_tla) for b in BUGS if b.tla] + [(b, "Lean", in_lean) for b in BUGS if b.lean]
             for (b, tool, _), (verdict, sec, detail) in zip(jobs, pool.map(lambda j: j[2](j[0]), jobs)):
                 print(f"{b.name}\t{tool}\t{verdict}\t{sec:.1f}\t{detail}", flush=True)
+            jobs = [(b, "TLA+", in_tla) for b in HARMLESS] + [(b, "Lean", in_lean) for b in HARMLESS]
+            for (b, tool, _), (verdict, sec, detail) in zip(jobs, pool.map(lambda j: j[2](j[0]), jobs)):
+                print(f"harmless: {b.name}\t{tool}\t{'false alarm' if verdict == 'caught' else 'quiet'}\t{sec:.1f}\t{detail}", flush=True)
             if LINK.exists() and (ROOT / "data/itch/subsets/20190730/CSCO_ITCH50.bin").exists():
                 for what, verdict, _ in tampered():
                     print(f"journal: {what}\tTLA+\t{verdict}\t\t")

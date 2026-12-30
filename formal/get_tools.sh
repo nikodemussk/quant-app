@@ -15,6 +15,7 @@ fetch https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar 
   936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 .tools/tla2tools.jar
 if [ "${1:-}" = lean ] && [ ! -x .tools/lean/bin/lean ]; then
   [ "$(uname -sm)" = "Linux x86_64" ] || { echo "this package is for Linux x86-64; on other systems install Lean 4.33 with elan and set LEAN"; exit 1; }
+  command -v zstd >/dev/null || { echo "needs zstd (apt-get install zstd)"; exit 1; }
   fetch https://conda.anaconda.org/conda-forge/linux-64/lean4-4.33.0-h6c1889d_0.conda \
     cb623d648243b9668c8753fb2efd61a00163cf92eb133ccdfd51bc48c2023f29 .tools/lean.conda
   rm -rf .tools/lean.tmp && mkdir -p .tools/lean.tmp

@@ -39,6 +39,9 @@ QA_BUILD=build python3 -m unittest etf.tests.test_etf
 step "3/9 hexagon rule (domain/ and application/ include no OS, socket or venue header)"
 python3 tools/check_domain_purity.py
 
+step "3b/9 formal checks: models, proofs and their link to the code (formal/get_tools.sh lean fetches the checkers; without them a part is skipped)"
+QA_BUILD=build python3 formal/check.py
+
 step "4/9 sanitizers (GCC ASan + UBSan): unit tests and fuzzing"
 CXX=${SAN_CXX:-g++} cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQA_SANITIZE=ON >/dev/null
 cmake --build build-asan -j "$JOBS" --target domain_tests engine_recovery_tests connectivity_tests fix_tests futures_tests itch_fuzz connectivity_fuzz fix_fuzz dbn_fuzz

@@ -1,4 +1,5 @@
-"""Bugs planted by eval.py. The list was fixed and committed before the first run.
+"""Bugs planted by eval.py. The list was fixed and committed before the first run; after it the checks were improved, not
+the bugs (docs/FORMAL.md has both results).
 
 Each bug is a plausible slip. Where it makes sense it is planted in the TLA+ model, in the Lean model and in the C++ code,
 as an exact piece of text and its replacement. `claim` names the TLA+ claims (models.py) that are asked again."""
@@ -21,7 +22,7 @@ class Bug:
 
 MM, RING, SHM, EJ = "application/market_maker.hpp", "platform/spsc_ring.hpp", "platform/shm_ring.hpp", "adapters/outbound/journal/engine_journal.hpp"
 SPEC, POS, ORD, DOG = "domain/instruments/contract_spec.hpp", "domain/position/position.hpp", "domain/orders/order.hpp", "apps/mm_engine/warm_watchdog.hpp"
-LIFE = ("orders-prices", "orders-sizes")
+LIFE = ("orders-prices", "orders-sizes", "orders-both")
 
 BUGS = [
     # ---- rings
@@ -60,7 +61,7 @@ BUGS = [
     Bug("journal-tells-first", "telemetry reports a fill before the journal has it", ("journal",),
         ("Journal.tla", 'Tell == /\\ st = "run" /\\ buf = <<>> /\\', 'Tell == /\\ st = "run" /\\')),
     Bug("journal-loses-open-orders", "a restart does not close the old engine's orders in the journal", ("journal",),
-        ("Journal.tla", 'IN buf\' = [i \\in 1..n |-> Rec("cancelled", q[i], Fills(v))]', "IN buf' = <<>>")),
+        ("Journal.tla", "IN buf' = Cancelled(left, Fills(v))", "IN buf' = <<>>")),
     # ---- watchdog
     Bug("watchdog-does-not-kill", "a lost warm path is noticed but the kill switch stays off", ("watchdog",),
         ("Watchdog.tla", "IF lost THEN <<TRUE, epoch + 1, blind>>", "IF lost THEN <<killed, epoch + 1, blind>>")),
@@ -112,4 +113,20 @@ BUGS = [
         ((SPEC, "if (ticks <= 0 || ticks > kMaxPoints * ticks_per_point) return std::nullopt;\n        return Price{ticks", "if (ticks <= 0) return std::nullopt;\n        return Price{ticks"),)),
     Bug("price-wrong-contract", "the 2-year note is entered with the tick of the 5-year", (), None,
         ("Contract.lean", '⟨"ZT", 2000, 256⟩', '⟨"ZT", 2000, 128⟩'), ((SPEC, '"2-Year T-Note", 2\'000, 256,', '"2-Year T-Note", 2\'000, 128,'),)),
+]
+
+# Edits that change nothing that matters. A check that complains about one of these raises a false alarm.
+HARMLESS = [
+    Bug("ring-full-test-with->=", "at least full instead of exactly full", ("spsc-2",),
+        ("SpscRing.tla", "Full(t) == (head - t) % W = Cap", "Full(t) == (head - t) % W >= Cap"),
+        ("Ring.lean", "p := if s.head - s.cTail = cap then", "p := if s.head - s.cTail ≥ cap then")),
+    Bug("ring-always-refreshes", "the producer re-reads the consumer's index every time", ("spsc-2",),
+        ("SpscRing.tla", 'IF Full(cTail) THEN "refresh" ELSE IF StoreBuffer THEN "early" ELSE "write"\n        /\\ UNCHANGED', '"refresh"\n        /\\ UNCHANGED'),
+        ("Ring.lean", "p := if s.head - s.cTail = cap then .refresh else .write }", "p := .refresh }")),
+    Bug("ring-half-full", "the producer gives up when one place is still free", ("spsc-2",),
+        ("SpscRing.tla", 'IF Full(tail) THEN "idle"', 'IF Full(tail) \\/ Full(tail - 1) THEN "idle"'),
+        ("Ring.lean", "p := if s.head - s.tail = cap then .idle", "p := if s.head - s.tail = cap ∨ s.head - s.tail + 1 = cap then .idle")),
+    Bug("table-drops-unused", "a transition nobody uses is forbidden", LIFE,
+        ("OrderStates.tla", '"Filled", "Rejected", "PendingReplace"}', '"Filled", "Rejected"}'),
+        ("OrderState.lean", " || t == .Rejected || t == .PendingReplace\n", " || t == .Rejected\n")),
 ]

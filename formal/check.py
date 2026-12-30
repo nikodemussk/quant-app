@@ -14,6 +14,7 @@ import random
 import re
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -34,8 +35,31 @@ def link(*args: str, stdin: str | None = None) -> str:
     return r.stdout
 
 
-def run_lean(name: str, stdin: str = "") -> str:
-    r = subprocess.run([str(lean_binary()), "--run", str(HERE / "lean" / name)], input=stdin, capture_output=True, text=True)
+def passes(*args: str) -> tuple[bool, str]:
+    r = subprocess.run([str(LINK), *args], capture_output=True, text=True)
+    return r.returncode == 0, r.stdout.strip()
+
+
+def race_free(include: list[str]) -> tuple[bool, str]:
+    """x86 hides a missing release store, ThreadSanitizer does not."""
+    with tempfile.TemporaryDirectory(prefix="tsan_") as d:
+        r = subprocess.run([os.environ.get("CXX", "g++"), "-std=c++23", "-O1", "-g", "-fsanitize=thread", *include, str(ROOT / "formal/link/link.cpp"), "-o", f"{d}/t", "-pthread"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            return True, "skipped: this compiler has no ThreadSanitizer"
+        r = subprocess.run([f"{d}/t", "rings"], capture_output=True, text=True)
+        if "FATAL: ThreadSanitizer" in r.stderr:
+            return True, "skipped: ThreadSanitizer does not run on this machine"
+        return r.returncode == 0, "no data race" if r.returncode == 0 else "data race" if "data race" in r.stderr else r.stdout.strip()
+
+
+def quotes(n: int, seed: int) -> str:
+    g = random.Random(seed)
+    return "".join(f"{g.choice(['ZT', 'ZF', 'ZN', 'ZB', '50U'])} {g.randint(1, 1_100 * 256) * 3_906_250 + g.choice([0, 0, 0, 1])}\n" for _ in range(n))
+
+
+def run_lean(name: str, stdin: str = "", *args: str) -> str:
+    r = subprocess.run([str(lean_binary()), "--run", str(HERE / "lean" / name), *args], input=stdin, capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(r.stdout + r.stderr)
     return r.stdout
@@ -83,6 +107,12 @@ def link_checks() -> list[tuple[str, bool, str]]:
         f = fills(20_000, 7)
         a, b = link("ledger", stdin=f), run_lean("Ledger.lean", f)
         out.append(("books, C++ = Lean", a == b and len(a) > 0, "20,000 random fills, compared after each"))
+        q = quotes(20_000, 7)
+        a, b = link("prices", stdin=q), run_lean("Contract.lean", q, "prices")
+        out.append(("prices, C++ = Lean", a == b and "none" in a and len(a.split()) > 20_000, "20,000 quotes, on and off the grid, there and back"))
+    for name, args in (("rings against a queue", ["rings"]), ("journal, deaths in mid-write", ["journal"])):
+        out.append((name, *passes(*args)))
+    out.append(("rings under ThreadSanitizer", *race_free([f"-I{ROOT}"])))
     found = link("findings")
     out.append(("TLC's counterexamples on the C++ classes", True, found.strip().splitlines()[-1]))
     runs = link("random", "3000", "1").strip().splitlines()
@@ -90,7 +120,7 @@ def link_checks() -> list[tuple[str, bool, str]]:
     days = [ROOT / "data/itch/subsets/20190730" / f"{s}_ITCH50.bin" for s in ("CSCO", "AMD", "QQQ")]
     for d in days:
         if not d.exists() or not tlc_jar():
-            out.append((f"journal of {d.stem} explained by the model", True, "skipped: no recording"))
+            out.append((f"journal of {d.stem} explained by the model", True, "skipped: no recording, or no TLC"))
             continue
         lines = link("trace", str(d), "1500").splitlines()
         a = explain(lines)

@@ -36,6 +36,9 @@ Sent(f)  == {f[i].id : i \in {j \in 1..Len(f) : f[j].k = "sent"}}
 Gone(f)  == {f[i].id : i \in {j \in 1..Len(f) : f[j].k \in {"fill", "cancelled"}}}
 MaxId(S) == IF S = {} THEN 0 ELSE CHOOSE x \in S : \A y \in S : y <= x
 
+RECURSIVE Cancelled(_, _)
+Cancelled(S, after) == IF S = {} THEN <<>> ELSE LET x == MaxId(S) IN Append(Cancelled(S \ {x}, after), Rec("cancelled", x, after))
+
 (* ---- one market message: any number of these, then the flush ---- *)
 Room == Len(file) + Len(buf) < MaxRecords
 See(id) == venue' = venue \cup {id} /\ used' = used \cup {id} /\ reused' = (reused \/ id \in used)
@@ -88,9 +91,7 @@ Read == /\ st = "dead"
                 /\ file' = Cut(file) /\ durable' = (IF durable > Len(file') THEN Len(file') ELSE durable)
                 /\ pos' = Fills(v) /\ lastId' = MaxId(Sent(v)) /\ open' = {} /\ st' = "cut"
                 /\ LET left == Sent(v) \ Gone(v)
-                       n == Cardinality(left)
-                       q == CHOOSE g \in [1..n -> left] : \A i, j \in 1..n : i < j => g[i] < g[j]
-                   IN buf' = [i \in 1..n |-> Rec("cancelled", q[i], Fills(v))]
+                   IN buf' = Cancelled(left, Fills(v))
         /\ UNCHANGED <<gw, venue, used, reports, told, reused, orphan, deaths>>
 Resume == /\ st = "cut" /\ file' = file \o buf /\ buf' = <<>> /\ st' = "run"
           /\ durable' = IF Fsync THEN Len(file') ELSE durable

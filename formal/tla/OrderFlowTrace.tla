@@ -41,6 +41,12 @@ Dropped == rep # <<>> /\ (LET S == {s \in Slots : ord[s].id = Head(rep).id}
                          IN IF S = {} THEN TRUE ELSE Terminal(ord[CHOOSE s \in S : TRUE].st) /\ Head(rep).k # "Fill")
            /\ Report /\ UNCHANGED <<i, heard>>
 
+\* The fills of a flatten are the ones the journal goes on with; it can take any number of price levels.
+RECURSIVE FillsFrom(_, _)
+FillsFrom(n, id) == IF n > Len(ReportAt) THEN <<>>
+                    ELSE LET l == Log[ReportAt[n]] IN IF l.k = "Fill" /\ l.id = id THEN <<l.q>> \o FillsFrom(n + 1, id) ELSE <<>>
+JournalFills(q) == {FillsFrom(heard + 2, Head(req).id)}
+
 TraceInit == Init /\ i = 1 /\ heard = 0
 TraceNext == Engine \/ Venue \/ WorkOff \/ SwitchOff \/ Dropped
 TraceSpec == TraceInit /\ [][TraceNext]_tvars

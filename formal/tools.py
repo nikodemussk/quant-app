@@ -46,7 +46,7 @@ def tlc(module: str, config: str, extra: dict[str, str] | None = None, deadlock:
         Path(d, "tmp").mkdir()
         Path(d, "model.cfg").write_text(config)
         env = {k: v for k, v in os.environ.items() if k not in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS")}
-        cmd = ["java", "-XX:+UseParallelGC", "-XX:ParallelGCThreads=2", "-Xmx3g", f"-Djava.io.tmpdir={d}/tmp", "-cp", str(jar), "tlc2.TLC",
+        cmd = ["java", "-XX:+UseParallelGC", "-XX:ParallelGCThreads=2", f"-Xmx{os.environ.get('TLC_HEAP', '3g')}", f"-Djava.io.tmpdir={d}/tmp", "-cp", str(jar), "tlc2.TLC",
                "-workers", "1", "-metadir", f"{d}/meta", "-config", "model.cfg"] + ([] if deadlock else ["-deadlock"]) + [f"{module}.tla"]
         start = time.monotonic()
         try:

@@ -86,5 +86,20 @@ theorem price_bound {s : Spec} (e : s.exact) (v : s.pointValue ≤ 2000) {t p : 
       _ = maxPoints * (s.pointValue * 10_000) := by rw [← tick_is_exact e, Nat.mul_assoc, Nat.mul_comm s.perPoint]
       _ ≤ 20_000_000_000 := by simp only [maxPoints]; omega
 
-def main : IO Unit := do
-  for s in contracts do IO.println s!"{s.root} {s.pointValue} {s.perPoint} {s.tick} {s.tickNanos}"
+/-- With the argument "prices", reads "root nanos" lines and prints the price and the way back; else the table. -/
+partial def loop (h : IO.FS.Stream) : IO Unit := do
+  let l ← h.getLine
+  if l.isEmpty then return
+  match l.trimAscii.toString.splitOn " " with
+  | [root, n] =>
+    let p := do
+      let s ← contracts.find? (fun c : Spec => c.root == root)
+      let p ← s.priceFromNanos (← n.toNat?)
+      return s!"{p} {(s.nanosFromPrice p).getD 0}"
+    IO.println (p.getD "none")
+    loop h
+  | _ => throw (IO.userError s!"bad line: {l}")
+
+def main (args : List String) : IO Unit := do
+  if args == ["prices"] then loop (← IO.getStdin)
+  else for s in contracts do IO.println s!"{s.root} {s.pointValue} {s.perPoint} {s.tick} {s.tickNanos}"

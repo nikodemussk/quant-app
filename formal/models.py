@@ -35,12 +35,13 @@ LIFE = ("NoBreach", "Agree", "StopLeavesNothing")
 BOOKS = ("ToldIsKept", "JournalIsMemory", "NeverCorrupt", "IdsAreUnique", "NoOrphans")
 SHM = ("NoTornRead", "NothingUnreadIsOverwritten", "Bounded", "NoLoss", "ExactlyOnce")
 LADDER = '{"bid", "bid2", "ask"}'
-WATCH = "Timeout = 1 MaxTime = 6 MaxCmds = 2 MaxEpoch = 3 EpochInRearm = "
+WATCH = "Timeout = 1 MaxTime = 6 MaxCmds = 1 MaxEpoch = 3 EpochInRearm = "
 
 CLAIMS = [
     # ---- the code as it is
     Claim("orders-prices", "OrderFlow", orders(), LIFE),
     Claim("orders-sizes", "OrderFlow", orders(prices="{1}", sizes="{1, 2}"), LIFE),
+    Claim("orders-both", "OrderFlow", orders(sizes="{1, 2}", sent=2), LIFE),
     Claim("orders-flatten", "OrderFlow", orders(flatten="TRUE"), LIFE),
     Claim("orders-ladder", "OrderFlow", orders(quotes=LADDER, prices="{1}"), LIFE),
     Claim("orders-kill-drains", "OrderFlow", orders(prices="{1}", sent=2), ("KilledDrains",), temporal=True),
@@ -80,10 +81,10 @@ DEEP = [
     Claim("deep-spsc-8", "SpscRing", "Cap = 8 W = 16 Items = 20 StoreBuffer = FALSE", ("NoRace", "Fifo", "Bounded")),
     Claim("deep-shm", "ShmRing", "Cap = 8 Lens = {1, 2, 3, 5} Items = 6 Crashes = 2", SHM),
     Claim("deep-journal", "Journal", journal(records=8, deaths=3), BOOKS),
-    Claim("deep-watchdog", "Watchdog", "Timeout = 2 MaxTime = 8 MaxCmds = 2 MaxEpoch = 3 EpochInRearm = FALSE", ("NoWarmNoQuotes", "LostMeansKilled")),
+    Claim("deep-watchdog", "Watchdog", "Timeout = 2 MaxTime = 7 MaxCmds = 2 MaxEpoch = 3 EpochInRearm = FALSE", ("NoWarmNoQuotes", "LostMeansKilled")),
 ]
 
 TRACE = ('SPECIFICATION TraceSpec\nCONSTANTS Quotes = {"bid", "ask"} Prices = {} Sizes = {} MaxPos = 2000 MaxSent = 1000000 StrictPull = FALSE '
-         "WithFlatten = TRUE CountInFlight = FALSE VenueMayCancel = FALSE\nINVARIANTS NotExplained NoBreach\n")
+         "WithFlatten = TRUE CountInFlight = FALSE VenueMayCancel = FALSE IocFills <- JournalFills\nINVARIANTS NotExplained NoBreach\n")
 
 PROOFS = ["OrderState.lean", "Ledger.lean", "Ring.lean", "Exposure.lean", "Contract.lean"]

@@ -168,12 +168,17 @@ BookWhileStopped ==
 R(k, id, px, q, leaves) == [k |-> k, id |-> id, px |-> px, q |-> q, leaves |-> leaves]
 Meets(side, px) == \E x \in rest : x.side = -side /\ (IF side = 1 THEN px >= x.px ELSE px <= x.px)
 
+\* What the book has for an immediate-or-cancel order: nothing, one fill, or two at different prices.
+IocFills(q) == {<<>>} \cup {<<f>> : f \in 1..q} \cup {<<f[1], f[2]>> : f \in {g \in (1..q) \X (1..q) : g[1] + g[2] <= q}}
+RECURSIVE FillReports(_, _, _)
+FillReports(m, f, left) ==
+  IF f = <<>> THEN IF left > 0 THEN <<R("Cancelled", m.id, 0, left, 0)>> ELSE <<>>
+  ELSE <<R("Fill", m.id, 0, Head(f), left - Head(f))>> \o FillReports(m, Tail(f), left - Head(f))
+
 VenueNew(m) ==
   IF m.ioc
-  THEN \E f \in 0..m.q :   \* what the book has for it
-         /\ rep' = rep \o <<R("Ack", m.id, 0, m.q, m.q)>>
-                       \o (IF f > 0 THEN <<R("Fill", m.id, 0, f, m.q - f)>> ELSE <<>>)
-                       \o (IF f < m.q THEN <<R("Cancelled", m.id, 0, m.q - f, 0)>> ELSE <<>>)
+  THEN \E f \in IocFills(m.q) :
+         /\ rep' = rep \o <<R("Ack", m.id, 0, m.q, m.q)>> \o FillReports(m, f, m.q)
          /\ UNCHANGED <<rest, crossed>>
   ELSE /\ rep' = Append(rep, R("Ack", m.id, m.px, m.q, m.q))
        /\ rest' = rest \cup {[id |-> m.id, side |-> m.side, px |-> m.px, leaves |-> m.q]}

@@ -42,6 +42,7 @@ tape with the engine's ITCH reader and order book). They meet only at the publis
 | `application/` | the market-making and portfolio use cases, and the ports they need | `domain/` |
 | `adapters/` | ITCH, CME order-by-order files (DBN), MoldUDP64, FIX, OUCH, the simulated venue, journals | the two above |
 | `apps/` | programs that connect the parts. `apps/simulation/` is the replayed session several of them share | everything |
+| `formal/` | models and proofs of the above, and their link to the code (`docs/FORMAL.md`). Nothing depends on it | everything |
 
 How a quote is decided, in `application/market_maker.hpp`: estimate fair value; stop if killed, off or paused; ask the quoter;
 apply the restrictions of `domain/quoting/restrictions.hpp` (each a pure function that only ever takes risk away); send orders.

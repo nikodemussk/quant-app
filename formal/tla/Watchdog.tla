@@ -21,8 +21,10 @@ Tick == /\ now < MaxTime /\ (eng = "run" => polled) /\ (warm = "up" => beaten)
 
 (* ---- the warm path and the person in front of it ---- *)
 Beat == /\ warm = "up" /\ ~beaten /\ stamp' = stamp + 1 /\ stampedAt' = now /\ beaten' = TRUE
-        /\ ring' = ring \o wq /\ wq' = <<>>
-        /\ UNCHANGED <<now, warm, eng, wd, last, changedAt, killed, epoch, blind, cmds, polled, own>>
+        /\ UNCHANGED <<now, warm, wq, ring, eng, wd, last, changedAt, killed, epoch, blind, cmds, polled, own>>
+\* The command is written on the ring by itself; the stamp may come later.
+Pass == /\ warm = "up" /\ wq # <<>> /\ ring' = Append(ring, Head(wq)) /\ wq' = Tail(wq)
+        /\ UNCHANGED <<now, warm, stamp, stampedAt, eng, wd, last, changedAt, killed, epoch, blind, cmds, polled, beaten, own>>
 Warm(from, to) == /\ warm = from /\ warm' = to /\ wq' = IF to = "dead" THEN <<>> ELSE wq
                   /\ UNCHANGED <<now, stamp, stampedAt, ring, eng, wd, last, changedAt, killed, epoch, blind, cmds, polled, beaten, own>>
 Person == /\ warm # "dead" /\ cmds < MaxCmds /\ cmds' = cmds + 1
@@ -49,12 +51,13 @@ Poll == /\ eng = "run" /\ ~polled /\ polled' = TRUE
         /\ UNCHANGED <<now, warm, stamp, stampedAt, wq, eng, cmds, beaten>>
 EngineDies == /\ eng = "run" /\ epoch < MaxEpoch /\ eng' = "dead"
               /\ UNCHANGED <<now, warm, stamp, stampedAt, wq, ring, wd, last, changedAt, killed, epoch, blind, cmds, polled, beaten, own>>
-\* A new engine: stale commands refused, killed, and the stamp that is there proves nothing.
-EngineBack == /\ eng = "dead" /\ eng' = "run" /\ ring' = <<>> /\ killed' = TRUE /\ epoch' = epoch + 1 /\ own' = epoch + 1
+\* A new engine: stale commands refused and the stamp that is there proves nothing. It starts killed when it recovers
+\* an unfinished session, and not killed when the old one had ended properly.
+EngineBack == /\ eng = "dead" /\ eng' = "run" /\ ring' = <<>> /\ killed' \in BOOLEAN /\ epoch' = epoch + 1 /\ own' = IF killed' THEN epoch + 1 ELSE own
               /\ wd' = "Waiting" /\ last' = stamp /\ changedAt' = now /\ polled' = FALSE
               /\ UNCHANGED <<now, warm, stamp, stampedAt, wq, blind, cmds, beaten>>
 
-Next == Tick \/ Beat \/ Person \/ Poll \/ EngineDies \/ EngineBack
+Next == Tick \/ Beat \/ Pass \/ Person \/ Poll \/ EngineDies \/ EngineBack
         \/ Warm("dead", "up") \/ Warm("up", "dead") \/ Warm("up", "hung") \/ Warm("hung", "up") \/ Warm("hung", "dead")
 Spec == Init /\ [][Next]_vars
 
