@@ -1,6 +1,6 @@
 # Fresh-day test on real Nasdaq data
 
-> **Withdrawn on 30 December 2026.** The dollar results below came from a simulator that gave fills nobody could have had. Corrected, the desk loses
+> **Withdrawn on 30 December 2026.** The dollar results below came from a simulator that gave fills a plain order of ours could not have had. Corrected, the desk loses
 > money on every recorded day: [FILL_ERROR.md](FILL_ERROR.md). Kept as a record.
 
 ## Plan, written before any of these days was opened
@@ -98,7 +98,7 @@ Nasdaq's server has this day in the folder of another exchange (PSX), which is w
   Only a loss larger than any of the 21 days would count as a warning.
 - **A challenger** from the same week's search runs on it too, but only if the search has fixed one before this day is opened.
 
-**Changed on 30 December 2026, still before the day was opened.** The simulator turned out to give fills nobody could have had
+**Changed on 30 December 2026, still before the day was opened.** The simulator turned out to give fills a plain order of ours could not have had
 ([FILL_ERROR.md](FILL_ERROR.md)). The day is scored with the corrected one, same desk. New prediction: **-$2,037**, the corrected mean of the
 eight days of 2019 and January 2020 (-$1,076 to -$3,151). There is no challenger: all twelve lose money too.
 

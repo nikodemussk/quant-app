@@ -18,6 +18,8 @@ Checked in the raw files by a program that shares no code with the engine (12 na
 | Traded at a better price than displayed | not possible | 88% to 100% |
 | Share of the volume | 94% to 99% | 1% to 6% |
 
+In 24 other name-days a reviewer found the same, with an older order waiting for 63% to 100% of `C` shares, and `C` at 0.3% to 7.9% of the volume.
+
 They are a few percent of the market's volume but were a third of our fills, and the only profitable ones: about +0.9 cents a share after ten seconds,
 against -0.13 to -0.45 for the others (4 name-days).
 
@@ -38,13 +40,45 @@ The corrected simulator also counts hidden trades for both sides of the book. Th
 
 ## Tried on the corrected simulator
 
-Twelve changes, written down before their results were seen, 21 days each. All lose in every period. Best: wider quotes (minimum half spread 0.65 ticks), -$896 a day;
+Twelve changes, written down before their results were seen, 21 days each, before the hidden-trade correction. All lose in every period. Best: wider quotes (minimum half spread 0.65 ticks), -$896 a day;
 only behind long queues (1,500 shares), -$893. Both gain mostly by trading less. At 10 µs instead of 50 the desk still loses $1,425 a day, and at a rebate of
-$0.0030 a share $906 (both before the hidden-trade correction). A search on the *old* simulator would have picked a smaller position skew, which gained in every
+$0.0030 a share $906. A search on the *old* simulator would have picked a smaller position skew, which gained in every
 period there; much of that gain was the error.
+
+| Change | Net a day | Change | Net a day |
+|---|---:|---|---:|
+| None | -$1,602 | Skew 1.5 ticks | -$1,441 |
+| Only behind 1,500 shares | -$893 | Smaller spread to enter | -$1,535 |
+| Half spread 0.65 | -$896 | Exit at markout 0 | -$1,610 |
+| Half spread 0.35 | -$2,508 | Step back from thin levels | -$1,600 |
+| Half spread 0.2 | -$3,361 | Pull on imbalance 0.8 | -$1,630 |
+| Pause of 1 hour after exit | -$1,088 | Half the inventory | -$1,889 |
+| Quote for the rebate | -$2,456 | | |
 
 So the lever that matters is not in this repository: a better view of the price than Nasdaq's own book gives (the other exchanges' quotes, futures),
 or not trading. Not trading is the best known setting.
+
+## Is the corrected simulator right?
+
+An independent reviewer tried to refute it in both directions. The strongest test: take 104,318 real displayed orders of 100 to 300 shares out of the tape (11 name-days, 2019 to 2026)
+and put a simulated order in the place of each.
+
+| | Real orders | Simulated |
+|---|---:|---:|
+| Filled | 8,984 | 8,834 |
+| Value 10 s after the fill, cents a share, by name-day | -0.25 to -0.86 | -0.27 to -0.92 |
+
+No simulated order was filled where the real one was cancelled unfilled, and none of 28,074 desk fills had shares still in front of it. Part of the agreement follows from the
+method when another order stood behind. What remains, in dollars a day on five days that lose $1,742:
+
+| | Effect |
+|---|---|
+| When we are last in the queue and a trade empties the level, our fill comes late or not at all | **flatters, up to $556** |
+| One SEC fee ($20.60 per $1m) is used for every year; some years had a lower one or none (not checked against the SEC) | too harsh, up to about $200 |
+| An order that crosses ours always trades with us; a post-only one would not | too harsh, $170 at most |
+| Quotes of other exchanges are unknown, so some of our orders would themselves have been repriced | unknown |
+
+So the loss is not a worst case, and nothing found comes near turning it into a profit.
 
 ## What else it touches
 
@@ -58,6 +92,6 @@ or not trading. Not trading is the best known setting.
 
 The reference journals and the engine's fingerprint only prove that behaviour does not *change*. The built-in session of `fresh_day.py` had no `C` messages.
 It has now, a test covers both sides (`SimVenue.ATradeAtABetterPriceThanOursDoesNotFillUs`), and the sign to look for is written here: **a fill while
-others are still in front of us in the queue is impossible.** `--legacy-fills 1` reproduces the old numbers (176 of 176 name-days identical).
+others are still in front of us in the queue is a warning**; for plain displayed orders it almost never happens. `--legacy-fills 1` reproduces the old numbers (176 of 176 name-days identical).
 
 Still a simulation: it cannot know how others would react to our orders.
