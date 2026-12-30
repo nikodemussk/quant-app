@@ -100,6 +100,27 @@ TEST(CountInFlight, AFillThatCrossesAReplaceCannotPassTheLimit) {
     }
 }
 
+TEST(CountInFlight, QuotesWaitForAFlattenThatHasNotReported) {
+    for (const bool on : {false, true}) {
+        auto c = Rig::config();
+        c.count_in_flight = on;
+        Rig r(c);
+        ASSERT_GT(r.buy(us(1'000)), 0);
+        r.run(us(2'000));
+        r.mm.enable(false, us(2'000));
+        r.run(us(2'200));
+        ASSERT_TRUE(r.mm.flatten(us(2'200)));  // a sell that takes every price near the touch
+        r.mm.enable(true, us(2'201));
+        r.mm.on_book_changed(us(2'202));       // the operator changes their mind while it is on its way
+        EXPECT_EQ(r.mm.bid().in_flight(), !on);
+        r.run(us(2'600));
+        r.mm.on_book_changed(us(2'600));
+        r.run(us(3'000));
+        EXPECT_TRUE(r.mm.bid().working());     // and quotes come back once it is done
+        EXPECT_FALSE(r.mm.killed());
+    }
+}
+
 TEST(CountInFlight, AnAskWaitsForABidOnItsWayToTheSamePrice) {
     for (const bool on : {false, true}) {
         auto c = Rig::config();

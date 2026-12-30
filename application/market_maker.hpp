@@ -58,9 +58,9 @@ struct MarketMakerConfig {
     // journals were made that way; every engine that trades must switch it on.
     bool strict_pull{false};
     // Before a quote is sent, count what our own open orders can still do, also those whose last message is in flight:
-    // the position limit then holds whatever crosses on the way, and our buy cannot meet our own sell. Off, only confirmed
-    // orders count. Covers the quotes, not the hedge, the auction or a flatten. Off by default like strict_pull, because
-    // it changes which orders are sent (docs/FORMAL.md).
+    // no quote can then break the position limit, whatever crosses on the way, or meet another quote of ours. Off, only
+    // confirmed orders count. It holds back quotes, never a flatten, a hedge or an on-close order. The trading programs
+    // switch it on; off here like strict_pull, because it changes which orders are sent (docs/FORMAL.md).
     bool count_in_flight{false};
     SelectionPolicy selection;                 // live symbol selection
     // Position limit in money, 0 = off: the share limit becomes this much divided by the price, never above
@@ -575,6 +575,9 @@ private:
             if (x->side == o.side) open += may_still_fill(*x);  // o itself too: it can fill before its replace arrives
             else if (may_meet(o.side, want.price, *x)) return true;
         }
+        // Quoting can be back on before a flatten has reported, and an on-close order fills beside the quotes.
+        if (may_meet(o.side, want.price, flat_)) return true;
+        for (const Order* x : {&flat_, &close_}) if (x->side == o.side) open += may_still_fill(*x);
         return sign(o.side) * quote_position() + open > risk_.limits().max_position.v;
     }
 

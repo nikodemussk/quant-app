@@ -59,6 +59,7 @@ CORPUS=()
 
 step "5/9 golden replay (determinism, recorded journals, book = sum of live orders at every message)"
 ./build/golden_replay
+python3 tests/engine_equals_backtest.py --bin build --data "$DATA"
 
 bash tests/connectivity/udp_equivalence.sh build
 

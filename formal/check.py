@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eval_java import java_checks  # noqa: E402
 from link.trace_to_tla import convert  # noqa: E402
 from models import CLAIMS, DEEP, GAP, PROOFS, TRACE  # noqa: E402
 from tools import HERE, TLA, Answer, lean, lean_binary, tlc, tlc_jar  # noqa: E402
@@ -172,6 +173,9 @@ def main() -> int:
             show(ok, name, text)
     else:
         print(f"skipped: the link to the code ({LINK} is not built)")
+    if not only:
+        for name, ok, text in java_checks():
+            show(ok, name, text)
     print("formal checks passed" if bad == 0 else f"{bad} FAILED")
     return bad != 0
 

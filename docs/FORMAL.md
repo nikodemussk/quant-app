@@ -17,19 +17,19 @@ TLC refuted these claims about the code. The first six were then reproduced on t
 
 | Gap | How it happens | In 924 recorded symbol-days | Matters |
 | --- | --- | --- | --- |
-| **Our buy can meet our own sell** (fix ready, off by default) | The self-trade check looks only at confirmed orders, not at those on their way | 737 times, on 168 of them | At a real exchange, yes: self-trades are a compliance matter |
-| **Position limit can be passed** (same fix) | A replace asks for full size again while the old order is still filling | 2 fills on one day: 2,009 shares, limit 2,000 | Small in size, but a limit that is not a limit |
-| **Position limit with the ladder** (same fix) | The second order ignores the first, which is still on its way | not measured: the ladder is off | Up to one order size too much; use the fix with the ladder |
+| **Our buy can meet our own sell** (fixed) | The self-trade check looks only at confirmed orders, not at those on their way | 737 times, on 168 of them | At a real exchange, yes: self-trades are a compliance matter |
+| **Position limit can be passed** (fixed) | A replace asks for full size again while the old order is still filling | 2 fills on one day: 2,009 shares, limit 2,000 | Small in size, but a limit that is not a limit |
+| **Position limit with the ladder** (fixed) | The second order ignores the first, which is still on its way | not measured: the ladder is off | Up to one order size too much; use the fix with the ladder |
 | **Flatten can turn a long position short** | A quote fills while its cancel is on the way, and Flatten sells those shares again | not measured: needs an operator | Yes: check the position after pressing Flatten |
-| Venue cancels during a replace | The state machine forbids it, so the kill switch trips | does not occur in replay | Fails safe; the OUCH and FIX adapters translate it |
+| Venue cancels during a replace | The state machine forbids it, so the kill switch trips | does not occur in replay | Fails safe. The FIX adapter translates it; the OUCH adapter does not when a cancel already follows the replace |
 | Order id used twice after a crash | The order leaves before its journal record is written | cannot occur with the simulated venue | Must be fixed before any live venue |
 | Re-arm clears a kill nobody saw | A re-arm given just before the engine trips itself arrives just after. Read in the code, not reproduced | not measured | Yes, but rare: the command does not say which kill it is for |
 
-### The fix for the first three: `--count-in-flight 1`
+### The fix for the first three: `count_in_flight`
 
 Before a quote is sent, the engine then counts everything its own open orders can still do, messages on their way included. A quote that could
-break the limit or meet our own order waits for the next report. A replace that has to wait becomes a cancel. It covers quotes, not the hedge,
-the auction or a flatten.
+break the limit or meet our own quote waits until a report has come in and the market moves again. A replace that has to wait becomes a cancel. An
+unfinished flatten and an on-close order are counted too. Only quotes are held back, never a flatten, a hedge or an on-close order.
 
 | | Off | On |
 | --- | --- | --- |
@@ -40,11 +40,39 @@ the auction or a flatten.
 | Orders sent on those days | 724,494 | 798,748 |
 | Frozen desk, 21 days, net a day (`tools/count_in_flight.py`) | $1,930 | $1,928 |
 
-The change in profit is -$2.1 a day, 95% -$18.2 to $14.1: no cost found. These days were used before and fills are simulated. At a real
+The change in profit is -$2.1 a day, 95% -$18.2 to $14.1: no cost found at these limits. These days were used before and fills are simulated. At a real
 exchange a self-trade also costs fees and explanations, which the replay does not show.
 
-**It is off by default** in `backtest`, `futures_backtest`, `mm_engine` and `paper_trader`, so recorded results stay reproducible; `fix_client`
-has no option for it. With it off, the golden journals and the frozen desk's results are identical to before.
+**`mm_engine` and `paper_trader` have it on** (`--count-in-flight 0` switches it off). `backtest` and `futures_backtest` have it off, so recorded results
+stay reproducible, and take `--count-in-flight 1`. `fix_client` has no option for it.
+
+**Is the engine then running something the backtest never measured? No.** Both are the same class with the same switch, and tests hold them together:
+
+| Test | Result |
+| --- | --- |
+| `tests/engine_equals_backtest.py`: the whole `mm_engine` program against `backtest --count-in-flight 1`, 8 symbol-days | all 11,536 fills identical; 4 of the 8 days differ with the switch off, so the test would notice |
+| `tests/connectivity/udp_equivalence.sh`: `paper_trader` over the network, one recorded day | all 317 fills identical (one QQQ day by hand: 3,158) |
+| `golden_replay`: 12 recorded journals with it off, 12 with it on | identical to the recorded ones |
+
+**An independent review tried to break it** with its own random generator, all sequences of five events (983,040) and the FIX and OUCH mock venues. With
+ordinary quoting it found no violation. It found two ways past the limit around a flatten and an on-close order; those are closed now, except
+that a quote already open when a flatten or an on-close order is sent can still fill as well (the Flatten gap above; 4 fills in 8,000 random
+sessions with an auction, which neither program uses). The attack programs are not in the repository.
+
+**Small limits are costly.** Near the limit a replace becomes cancel, wait, new. In that review's replay of recorded days:
+
+| Position limit, with quotes of 200 | Messages | Fills |
+| --- | --- | --- |
+| 2,000 (the default) | +0.1% | -0.1% |
+| 1,000 | +0.4% | -0.1% |
+| 400 | +32% | -2.3% |
+| 200 | +57% | -12% |
+
+**Older gaps the review found, on or off, not fixed:**
+- **Too large a position cannot be worked down.** If the position is over the limit by more than one quote, the risk check refuses the reducing order
+  too. Only Flatten is left.
+- **Lowering only the risk limit does not pull a quote that is already resting.** Lower the quoting limit as well.
+- `--max-pos-usd` is a target for the quoter. The check protects the limit in shares.
 
 **Still open:** Flatten, the order id after a crash, and the blind re-arm. For the last two a fix is checked as a model only: write the journal
 before sending (`fix-write-ahead`), put the number of the kill into the re-arm (`fix-epoch-in-rearm`).
@@ -118,13 +146,25 @@ I wrote both sides, so the effort was not measured independently. The bugs were 
 
 ## The Java side
 
-TLA+ describes a design, not a language, so `ShmRing.tla` and `Watchdog.tla` already describe both ends of the ring. `MappedRing.java` was compared
-with the model by reading only: its steps are the same (copy the record, then publish the tail; read, then publish the head). What is missing is
-a program like `formal_link` that drives the Java classes. `WarmSelfTest` and `phase4_gate.py` test the two languages together.
+TLA+ describes a design, not a language, so the same `ShmRing.tla` covers `MappedRing.java`. `RingModelTest.java` ties the real class to it:
+
+| Check | Result |
+| --- | --- |
+| Every sequence of 8 actions on a tiny ring and of 7 on a larger one, beside a Java copy of the model | 397,781 runs, all agree |
+| Random runs: odd lengths, wraps, writes during a read, readers and writers that die | 800,000 steps, all agree |
+| TLC explains what the Java class did | 1,085 runs, 30,824 lines; 6 of 6 altered runs rejected |
+| Java against the real C++ ring, with slow and dying readers | 200,000 records each way |
+
+14 bugs were planted in `MappedRing.java`, listed before the first run by the author of the test. The new test catches 11, the existing `WarmSelfTest` 3.
+**The other three are about memory order, and no running test here catches them:** x86 hides them and the JDK has no ThreadSanitizer. A rule on the
+source text was added after that and flags them, which proves little. `python3 formal/eval_java.py` runs the checks, `... bugs` the eval.
+
+Not covered: ARM processors, `skipBacklog`, the heartbeat, and a writer that dies anywhere but in the copy.
 
 ## Limits
 
+- The model has no on-close order, and in its fix claims no flatten; there the evidence is the random attacks above.
 - Bounds are small: two prices, sizes of one or two lots, two or three orders, up to three deaths. `check.py --deep` goes further.
-- Fees, the collar, the throttle, the hedge, the auction, the FIX and OUCH sessions and the Java half of the ring are not modelled.
+- Fees, the collar, the throttle, the hedge, the auction and the FIX and OUCH sessions are not modelled.
 - The self-trade count comes from replay, where our two orders do not trade with each other. It counts meetings, not trades.
 - Real days ran with the default settings of the golden replay, not those of the frozen desk.
