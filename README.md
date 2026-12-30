@@ -35,6 +35,7 @@ mbs/           agency MBS: model value, rate risk and Treasury hedge (Python); p
 shopwatch/     online shop prices: how much and how long a company's goods are discounted (Python); places no orders
 statements/    a company's situation from its SEC filings, graded, with warnings (Python); says nothing about share prices
 retail/        do discounts foretell falling margins, profits and share prices of shops? (Python); places no orders
+quality/       do good financial statements earn money? evidence and a labelled paper portfolio (Python); places no orders
 etf/           ETF lead-lag research (Python, fast evaluator in apps/etf_quotes); places no orders
 tests/         unit, recovery and connectivity tests, fault injection, browser test, fuzz/, golden/golden_replay + recorded journal hashes
 tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (which layer may use which),
@@ -326,6 +327,12 @@ python3 -m retail watch
 Ten points more inventory growth than sales growth are followed by 0.8 points less gross margin next quarter (128 companies, 2012 to 2026).
 Share prices fall with margins in the same year, but no later reaction was found, and the one rule tested on industries lost 3.2% a year
 (95% -5.95% to -0.51%): refuted. `docs/RETAIL.md`.
+
+```bash
+python3 -m quality portfolio
+```
+Buying companies with good statements against bad ones: not settled in either test. Published portfolios, 2015 to 2026: -0.80% a year (97.5%
+-6.22% to 4.62%). Own scores on SEC data, 2011 to 2025: 3.31% (99.5% -9.64% to 16.26%). Do not trade it: `docs/QUALITY.md`.
 
 ```bash
 python3 -m etf run --data data/itch/subsets --binary build/etf_quotes --cache /tmp/etf
