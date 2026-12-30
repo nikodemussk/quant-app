@@ -179,6 +179,24 @@ TEST(PreTradeRisk, EachCheckFiresInOrder) {
     EXPECT_EQ(r.check(order(100'000, 100), 100'000, Qty{0}, none, Timestamp{10 * kNsPerSec}), RiskVerdict::KillSwitch);
 }
 
+TEST(PreTradeRisk, APositionBeyondTheLimitMayOnlyGetSmaller) {
+    RiskLimits lim;
+    lim.max_position = Qty{1000};
+    lim.max_order_qty = Qty{5000};
+    PreTradeRisk r(lim, Price{100});
+    auto check = [&](Side s, std::int64_t q, std::int64_t position) {
+        return r.check(NewOrder{OrderId{1}, {}, s, Price{100'000}, Qty{q}, false}, 100'000, Qty{position}, Order{}, Timestamp{kNsPerSec});
+    };
+    for (const int way : {1, -1}) {
+        const Side down = way > 0 ? Side::Sell : Side::Buy, up = way > 0 ? Side::Buy : Side::Sell;
+        EXPECT_EQ(check(down, 200, way * 2000), RiskVerdict::Ok);        // 1800: still too large, but smaller
+        EXPECT_EQ(check(down, 2000, way * 2000), RiskVerdict::Ok);       // flat
+        EXPECT_EQ(check(up, 100, way * 2000), RiskVerdict::Position);
+        EXPECT_EQ(check(down, 3100, way * 2000), RiskVerdict::Position);  // too large on the other side
+        EXPECT_EQ(check(down, 3900, way * 2000), RiskVerdict::Position);
+    }
+}
+
 // ---------------------------------------------------------------- ITCH 5.0
 namespace {
 struct BookSink {

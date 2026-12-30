@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -447,7 +448,7 @@ Day run_day(const char* symbol, std::vector<const char*> options, std::uint64_t 
     sc.to_ns = 15 * cme::kNsPerHour + 600 * kNsPerSec;
     sc.rate = 0.5;
     const auto bytes = synth::FuturesDay(sc).make();
-    const std::string file = testing::TempDir() + "qa_" + symbol + std::to_string(seed) + ".dbn";
+    const std::string file = testing::TempDir() + "qa_" + std::to_string(std::random_device{}()) + "_" + symbol + std::to_string(seed) + ".dbn";
     std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 
     backtest::Args args(static_cast<int>(options.size()), const_cast<char**>(options.data()));

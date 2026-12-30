@@ -6,7 +6,7 @@ but only what you already believe: it does not show you what you missed. Lean ke
 
 ```bash
 formal/get_tools.sh lean       # once: TLC (2 MB), Lean 4 (600 MB); pinned by checksum, kept in formal/.tools
-python3 formal/check.py        # everything, under a minute on 4 cores; tools/ci.sh runs it too
+python3 formal/check.py        # everything, about 1.5 minutes on 4 cores; tools/ci.sh runs it too
 python3 formal/check.py gap-self-trade    # one claim, with its counterexample step by step
 python3 formal/eval.py models  # plants bugs in the models and counts who notices
 ```
@@ -68,10 +68,19 @@ sessions with an auction, which neither program uses). The attack programs are n
 | 400 | +32% | -2.3% |
 | 200 | +57% | -12% |
 
-**Older gaps the review found, on or off, not fixed:**
-- **Too large a position cannot be worked down.** If the position is over the limit by more than one quote, the risk check refuses the reducing order
-  too. Only Flatten is left.
-- **Lowering only the risk limit does not pull a quote that is already resting.** Lower the quoting limit as well.
+**Two older gaps the review found, now fixed, whatever the switch says:**
+
+| | Before | Now |
+| --- | --- | --- |
+| A position beyond the limit, such as after a restart or a lower limit | Beyond it by more than one quote, the check refused the reducing order too: 2,000 against a limit of 1,000 stayed 2,000 | An order that makes it smaller is allowed, one that flips it too far is not: it works down |
+| Lowering only the risk limit | A bid that already rested stayed and could pass the new limit: 400 against 200 | That side is pulled at once, messages on their way included |
+
+TLC proves both for small bounds (`limit-lowered`). In 3,000 random sessions the limit was lowered 6,833 times: nothing was left that could pass it, and
+all 43 positions beyond it came down. Four bugs planted in these two fixes are caught. The recorded journals and the frozen engine's
+fingerprint are unchanged.
+
+- A fill can still arrive before the cancel does: about one round trip.
+- **Lower the quoting limit too.** With the risk limit alone below the quote size, the engine stops quoting and does not say why.
 - `--max-pos-usd` is a target for the quoter. The check protects the limit in shares.
 
 **Still open:** Flatten, the order id after a crash, and the blind re-arm. For the last two a fix is checked as a model only: write the journal

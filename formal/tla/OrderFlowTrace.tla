@@ -48,7 +48,7 @@ FillsFrom(n, id) == IF n > Len(ReportAt) THEN <<>>
 JournalFills(q) == {FillsFrom(heard + 2, Head(req).id)}
 
 TraceInit == Init /\ i = 1 /\ heard = 0
-TraceNext == Engine \/ Venue \/ WorkOff \/ SwitchOff \/ Dropped
+TraceNext == (Engine \/ Venue \/ WorkOff \/ SwitchOff \/ Dropped) /\ UNCHANGED lim
 TraceSpec == TraceInit /\ [][TraceNext]_tvars
 
 \* "Violated" is the good answer: a run of the model reached the end of the journal.

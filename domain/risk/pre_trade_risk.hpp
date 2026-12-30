@@ -92,13 +92,20 @@ public:
         if (o.qty > limits_.max_order_qty) [[unlikely]] return RiskVerdict::OrderSize;
         if (o.price.v * o.qty.v > limits_.max_order_notional) [[unlikely]] return RiskVerdict::Notional;
         const std::int64_t worst = position.v + sign(o.side) * o.qty.v;
-        if (std::llabs(worst) > (position_limit.v > 0 ? position_limit.v : limits_.max_position.v)) [[unlikely]] return RiskVerdict::Position;
+        if (std::llabs(worst) > (position_limit.v > 0 ? position_limit.v : limits_.max_position.v) && !works_down(position.v, worst)) [[unlikely]]
+            return RiskVerdict::Position;
         if (opposite_resting.working() &&
             ((o.side == Side::Buy && o.price >= opposite_resting.price) ||
              (o.side == Side::Sell && o.price <= opposite_resting.price))) [[unlikely]]
             return RiskVerdict::SelfTrade;
         if (!throttle_.try_take(now)) [[unlikely]] return RiskVerdict::Throttle;
         return RiskVerdict::Ok;
+    }
+
+    // Nearer to zero on the same side. A position beyond the limit (lowered, or recovered after a crash) may be made
+    // smaller step by step; refusing that would hold on to the very risk the limit is about.
+    [[nodiscard]] static constexpr bool works_down(std::int64_t before, std::int64_t after) noexcept {
+        return before > 0 ? after > 0 && after < before : after < 0 && after > before;
     }
 
     // Cancels always pass except the throttle is still charged, so a panic can't be throttled out.

@@ -362,6 +362,7 @@ int findings(bool fixed) {
 // hold here too; the ones it refutes are counted.
 int random_runs(int runs, unsigned seed, bool fixed) {
     Rig::fixed = fixed;
+    long lowered = 0, stale = 0, beyond = 0, stuck = 0;
     long orders = 0, fills = 0, breaches = 0, disagree = 0, left = 0, over = 0, self = 0, quiet = 0;
     for (int n = 0; n < runs; ++n) {
         std::mt19937 g(seed + static_cast<unsigned>(n));
@@ -370,6 +371,8 @@ int random_runs(int runs, unsigned seed, bool fixed) {
         c.quote.ladder_levels = pick(0, 3) == 0 ? 1 : 0;
         c.quote.join_only = pick(0, 1) == 0;
         Rig r(c);
+        std::mt19937 change(seed + 77'000u + static_cast<unsigned>(n));  // with the fix, every other session changes its limit
+        const bool changes = fixed && n % 2 == 1;
         std::int64_t bid = 100'000, spread = 100, t = 1'000;
         auto quote = [&](std::int64_t q) { for (int i = 0; i < 4; ++i) { r.level(Side::Buy, bid - 100 * i, q); r.level(Side::Sell, bid + spread + 100 * i, q); } };
         quote(1000);
@@ -405,14 +408,44 @@ int random_runs(int runs, unsigned seed, bool fixed) {
                 if ((r.mm.killed() || !r.mm.enabled() || r.mm.caution() == 2) && r.venue.resting() != 0) ++left;
             }
             r.mm.on_book_changed(us(t));
+            if (changes && change() % 40 == 0) {  // the risk limit alone, as the console can
+                auto lim = r.mm.config().risk;
+                const Qty old = lim.max_position;
+                lim.max_position = Qty{100 * static_cast<std::int64_t>(1 + change() % 10)};
+                lowered += lim.max_position < old;
+                r.mm.set_risk_limits(lim, us(t));
+                if (change() % 2 == 0) {  // the last word before everything arrives: what rests must fit the new limit
+                    t += 400; r.run(us(t)); t += 400; r.run(us(t));
+                    const std::int64_t pos = r.mm.position().shares().v;
+                    const Audit now = r.audit();
+                    for (const std::int64_t side : {1, -1}) {
+                        std::int64_t rest = 0;
+                        for (const auto& [id, o] : now.rest) if (o.buy == (side > 0)) rest += o.leaves;
+                        if (rest > 0 && side * pos + rest > lim.max_position.v) ++stale;
+                    }
+                }
+            }
+        }
+        if (changes) {   // a calm market that trades both ways: a position beyond the limit must come down
+            r.mm.rearm_kill_switch(us(t)); r.mm.enable(true, us(t)); r.mm.set_overlay(0, 0, us(t));
+            quote(0); spread = 100; quote(1000);
+            const std::int64_t from = std::llabs(r.mm.position().shares().v), cap = r.mm.config().risk.max_position.v;
+            for (int k = 0; k < 60; ++k) {
+                t += 500; r.book(us(t)); r.run(us(t + 200));
+                r.trade(k % 2 ? Side::Buy : Side::Sell, k % 2 ? bid - 300 : bid + spread + 300, 200, us(t + 250));
+            }
+            r.run(us(t + 900)); t += 1'000;
+            beyond += from > cap;
+            if (std::llabs(r.mm.position().shares().v) > cap) ++stuck;
         }
         const auto a = r.audit();
-        orders += a.orders; fills += a.fills; breaches += a.breaches; over += a.over; self += a.self_trades;
+        orders += a.orders; fills += a.fills; breaches += a.breaches; over += changes ? 0 : a.over; self += a.self_trades;
     }
     std::printf("%d random sessions, %ld orders, %ld fills, %ld quiet moments compared\n", runs, orders, fills, quiet);
     std::printf("must be zero: illegal transitions %ld, disagreements with the venue %ld, orders left after a stop %ld\n", breaches, disagree, left);
     std::printf(fixed ? "must be zero: fills beyond the position limit %ld, meetings with our own order %ld\n" : "known gaps:   fills beyond the position limit %ld, meetings with our own order %ld\n", over, self);
-    return breaches + disagree + left == 0 && (!fixed || over + self == 0) && orders > 0 && fills > 0 && quiet > 0 ? 0 : 1;
+    if (fixed) std::printf("must be zero: of %ld lowered limits, sides still resting beyond them %ld; of %ld positions left beyond the limit, not worked down %ld\n", lowered, stale, beyond, stuck);
+    return breaches + disagree + left == 0 && (!fixed || (over + self + stale + stuck == 0 && lowered > 0 && beyond > 0)) && orders > 0 && fills > 0 && quiet > 0 ? 0 : 1;
 }
 
 std::vector<JournalEvent> day(const std::string& file, std::int64_t& limit, bool fixed = false) {

@@ -76,7 +76,7 @@ BUGS = [
         ((MM, "        if (cfg_.strict_pull) for (Order* o : {&bid_, &ask_, &bid2_, &ask2_}) chase(*o, ts);\n", ""),)),
     Bug("orders-chased-seen-as-live", "an order with a cancel behind it counts as an ordinary live order", LIFE,
         ("OrderFlow.tla", "again == ~late /\\ StrictPull", "again == ~late /\\ FALSE"), None,
-        ((MM, "        if (cfg_.strict_pull && is_quote(o) && (o->cancel_chased || !may_quote())) send_cancel(*o, r.ts);\n", ""),)),
+        ((MM, "        if (is_quote(o) && (o->cancel_chased || (cfg_.strict_pull && !may_quote()))) send_cancel(*o, r.ts);\n", ""),)),
     Bug("orders-fill-forgets-cancel", "a partial fill makes an order with a pending cancel look live again", LIFE,
         ("OrderFlow.tla", 'IF o.st \\in {"PendingCancel", "PendingReplace"} THEN o.st', 'IF o.st = "PendingReplace" THEN o.st'), None,
         ((MM, "(o->state == OrderState::PendingCancel || o->state == OrderState::PendingReplace)", "(o->state == OrderState::PendingReplace)"),)),
@@ -95,7 +95,7 @@ BUGS = [
         ("OrderState.lean", "| .Rejected, t => t == .PendingNew", "| .Rejected, t => t == .PendingNew || t == .Live"),
         ((ORD, "case S::Rejected: return to == S::PendingNew;", "case S::Rejected: return to == S::PendingNew || to == S::Live;"),)),
     Bug("limit-ignores-position", "the position check looks at the new order alone", ("fix-count-in-flight",),
-        ("OrderFlow.tla", "Abs(pos + Others(s) + OwnRest(s)", "Abs(Others(s) + OwnRest(s)"),
+        ("OrderFlow.tla", "before == pos + Others(s)", "before == Others(s)"),
         ("Exposure.lean", "0 ≤ q → s.worst + q ≤ limit →", "0 ≤ q → s.may.sum + q ≤ limit →"),
         (("domain/risk/pre_trade_risk.hpp", "worst = position.v + sign(o.side) * o.qty.v", "worst = sign(o.side) * o.qty.v"),)),
     # ---- arithmetic
@@ -123,10 +123,25 @@ BUGS += [
         cpp=((RISK, "o.leaves.v + (o.state == OrderState::PendingReplace ? o.pending_qty.v : 0)", "o.leaves.v"),)),
     Bug("fix-forgets-own-rest", "what the replaced order can still fill is not counted", ("fix-count-in-flight",),
         ("OrderFlow.tla", "IF CountInFlight /\\ Working(ord[s].st) THEN Side(s) * ord[s].leaves ELSE 0", "0"),
-        cpp=((MM, "if (x->side == o.side) open", "if (x == &o) continue;\n            if (x->side == o.side) open"),)),
+        cpp=((MM, "if (x->side == o.side) open += may_still_fill(*x);  //", "if (x == &o) continue;\n            if (x->side == o.side) open += may_still_fill(*x);  //"),)),
     Bug("fix-forgets-new-price", "the price a replace is moving to is not looked at", ("fix-count-in-flight",),
         ("OrderFlow.tla", "/\\ (ord[o].pq > 0 => ~Crosses(s, px, ord[o].ppx))", ""),
         cpp=((RISK, " || (other.state == OrderState::PendingReplace && crosses(other.pending_price))", ""),)),
+]
+
+# The same for a lowered limit and a position beyond it.
+BUGS += [
+    Bug("lower-pulls-nothing", "a lower limit does not touch the quotes that rest", ("limit-lowered", "limit-lowered-ladder"),
+        ("OrderFlow.tla", "PullAll(ord, req, {s \\in Quotes : OverLimit(Side(s), LowerTo)})", "<<ord, req>>"),
+        cpp=((MM, "if (lowered) pull_what_passes_the_limit(ts);", ""),)),
+    Bug("lower-ignores-in-flight", "only resting quotes are looked at", ("limit-lowered", "limit-lowered-ladder"),
+        ("OrderFlow.tla", "MayFill(o) == IF Free(o.st) THEN 0", "MayFill(o) == IF ~Working(o.st) THEN 0"),
+        cpp=((MM, "{ send_cancel(*o, ts); chase(*o, ts); }", "send_cancel(*o, ts);"),)),
+    Bug("limit-refuses-reducing", "a position beyond the limit may not be made smaller", ("limit-lowered", "limit-lowered-ladder"),
+        ("OrderFlow.tla", " \\/ (Abs(after) < Abs(before) /\\ after * before > 0)", ""),
+        cpp=((RISK, " && !works_down(position.v, worst)", ""),)),
+    Bug("limit-lets-it-flip", "too large on the other side counts as smaller", (),
+        cpp=((RISK, "before > 0 ? after > 0 && after < before : after < 0 && after > before", "std::llabs(after) < std::llabs(before)"),)),
 ]
 
 # Edits that change nothing that matters. A check that complains about one of these raises a false alarm.

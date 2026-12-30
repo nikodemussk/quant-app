@@ -176,7 +176,7 @@ public:
         }
         if (o == &close_ && is_terminal(o->state)) closing_ = 0;
         // A chased order must be seen as leaving, even if quoting was allowed again meanwhile.
-        if (cfg_.strict_pull && is_quote(o) && (o->cancel_chased || !may_quote())) send_cancel(*o, r.ts);
+        if (is_quote(o) && (o->cancel_chased || (cfg_.strict_pull && !may_quote()))) send_cancel(*o, r.ts);
     }
 
     // ---- driving port: timers (the warm path's recalibration, simulated in-process) -
@@ -213,9 +213,11 @@ public:
         journal_.record({ts, JournalKind::ParamsChanged, Side::Buy, 0, {}, {}, {}});
     }
     void set_risk_limits(const RiskLimits& l, Timestamp ts) noexcept {
+        const bool lowered = l.max_position < cfg_.risk.max_position;
         cfg_.risk = l;
         risk_.set_limits(l);
         dirty_ = true;
+        if (lowered) pull_what_passes_the_limit(ts);
         journal_.record({ts, JournalKind::ParamsChanged, Side::Buy, 1, {}, {}, {}});
     }
     [[nodiscard]] const MarketMakerConfig& config() const noexcept { return cfg_; }
@@ -656,6 +658,18 @@ private:
         send_cancel(bid2_, ts);
         send_cancel(ask2_, ts);
         if (cfg_.strict_pull) for (Order* o : {&bid_, &ask_, &bid2_, &ask2_}) chase(*o, ts);
+    }
+
+    // The limit was lowered: a side whose open orders could now take the position beyond it goes, messages in flight
+    // included. It quotes again once the quoter asks for a size that fits; with a quoting limit left above the risk limit
+    // that may be never, which is safe but silent.
+    void pull_what_passes_the_limit(Timestamp ts) noexcept {
+        for (const Side side : {Side::Buy, Side::Sell}) {
+            std::int64_t open = 0;
+            for (const Order* o : {&bid_, &bid2_, &ask_, &ask2_}) if (o->side == side) open += may_still_fill(*o);
+            if (open == 0 || sign(side) * quote_position() + open <= risk_.limits().max_position.v) continue;
+            for (Order* o : {&bid_, &bid2_, &ask_, &ask2_}) if (o->side == side) { send_cancel(*o, ts); chase(*o, ts); }
+        }
     }
 
     // An order whose new or replace is still on its way cannot be recalled, but messages keep their order: a cancel

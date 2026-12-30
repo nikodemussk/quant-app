@@ -12,7 +12,8 @@ EXTENDS Integers, Sequences, FiniteSets, OrderStates
 CONSTANTS
   Quotes,           \* the slots in use: subset of {"bid", "bid2", "ask"}
   Prices, Sizes,    \* what a quote may ask for
-  MaxPos,           \* RiskLimits::max_position
+  MaxPos,           \* RiskLimits::max_position at the start
+  LowerTo,          \* the operator may lower it to this once; 0 = never
   MaxSent,          \* bound: orders and replaces sent in one run
   StrictPull,       \* MarketMakerConfig::strict_pull (on in mm_engine, fix_client, paper_trader --pull-on-gap)
   WithFlatten,      \* the operator's Flatten may be used
@@ -27,8 +28,9 @@ VARIABLES
   req, rep,         \* messages on their way to the venue, and reports on their way back
   rest,             \* orders resting at the venue
   crossed,          \* our own buy and sell met at the venue
-  flat              \* the position the last Flatten was sent for, 0 = none sent
-vars == <<ord, pos, killed, enabled, breach, sent, req, rep, rest, crossed, flat>>
+  flat,             \* the position the last Flatten was sent for, 0 = none sent
+  lim               \* the position limit now
+vars == <<ord, pos, killed, enabled, breach, sent, req, rep, rest, crossed, flat, lim>>
 
 Slots == Quotes \cup {"flat"}
 Side(s) == IF s \in {"bid", "bid2"} THEN 1 ELSE -1
@@ -38,7 +40,7 @@ None == [id |-> 0, st |-> "Idle", side |-> 0, px |-> 0, leaves |-> 0, ppx |-> 0,
 
 Init == /\ ord = [s \in Slots |-> None]
         /\ pos = 0 /\ killed = FALSE /\ enabled = TRUE /\ breach = FALSE
-        /\ sent = 0 /\ req = <<>> /\ rep = <<>> /\ rest = {} /\ crossed = FALSE /\ flat = 0
+        /\ sent = 0 /\ req = <<>> /\ rep = <<>> /\ rest = {} /\ crossed = FALSE /\ flat = 0 /\ lim = MaxPos
 
 MayQuote == enabled /\ ~killed
 
@@ -54,7 +56,10 @@ Others(s) ==
 \* With the fix, the size a replace replaces counts too: it can still fill before the replace arrives.
 OwnRest(s) == IF CountInFlight /\ Working(ord[s].st) THEN Side(s) * ord[s].leaves ELSE 0
 
-PositionOk(s, q) == Abs(pos + Others(s) + OwnRest(s) + Side(s) * q) <= MaxPos
+\* Inside the limit afterwards, or nearer to it than before on the same side: a position that is too large may be worked down.
+PositionOk(s, q) == LET before == pos + Others(s) + OwnRest(s)
+                        after  == before + Side(s) * q
+                    IN Abs(after) <= lim \/ (Abs(after) < Abs(before) /\ after * before > 0)
 
 Crosses(s, px, other) == IF Side(s) = 1 THEN px >= other ELSE px <= other
 NoSelfTrade(s, px) ==
@@ -112,6 +117,15 @@ Disable == enabled /\ Stop(killed, FALSE)
 Resume  == /\ (killed \/ ~enabled) /\ ~breach
            /\ killed' = FALSE /\ enabled' = TRUE
            /\ UNCHANGED <<ord, pos, breach, sent, req, rep, rest, crossed, flat>>
+
+\* set_risk_limits with a lower limit: a side whose open orders could pass it is pulled, messages in flight included.
+MayFill(o) == IF Free(o.st) THEN 0 ELSE Max(o.leaves, 0) + o.pq
+OverLimit(sd, to) == LET S == {s \in Quotes : Side(s) = sd}
+                     IN Sum([s \in S |-> MayFill(ord[s])], S) > 0 /\ sd * pos + Sum([s \in S |-> MayFill(ord[s])], S) > to
+LowerLimit ==
+  /\ LowerTo > 0 /\ lim > LowerTo /\ lim' = LowerTo
+  /\ LET p == PullAll(ord, req, {s \in Quotes : OverLimit(Side(s), LowerTo)}) IN ord' = p[1] /\ req' = p[2]
+  /\ UNCHANGED <<pos, killed, enabled, breach, sent, rep, rest, crossed, flat>>
 
 \* The operator's Flatten: quoting off, every quote pulled, and the whole position sent at once as an
 \* immediate-or-cancel order that no risk check sees.
@@ -210,14 +224,16 @@ VenueCancels == VenueMayCancel /\ \E x \in rest :
   /\ rest' = rest \ {x} /\ rep' = Append(rep, R("Cancelled", x.id, x.px, x.leaves, 0))
   /\ UNCHANGED <<ord, pos, killed, enabled, breach, sent, req, crossed, flat>>
 
-Next ==
+Step ==
   \/ \E s \in Quotes : \E px \in Prices, q \in Sizes : SendNew(s, px, q) \/ SendReplace(s, px, q)
   \/ \E s \in Quotes : CancelOne(s)
   \/ Kill \/ Disable \/ Resume \/ Flatten \/ Report \/ BookWhileStopped
   \/ VenueRequest \/ VenueFill \/ VenueCancels
 
+Next == (Step /\ UNCHANGED lim) \/ LowerLimit
+
 Spec == Init /\ [][Next]_vars
-Fair == Spec /\ WF_vars(Report) /\ WF_vars(VenueRequest) /\ WF_vars(BookWhileStopped)
+Fair == Spec /\ WF_vars(Report /\ UNCHANGED lim) /\ WF_vars(VenueRequest /\ UNCHANGED lim) /\ WF_vars(BookWhileStopped /\ UNCHANGED lim)
 
 (* ---- what must hold ---- *)
 Quiet == req = <<>> /\ rep = <<>>
@@ -238,6 +254,14 @@ Agree == Quiet =>
 
 \* Quoting is off and nothing is in flight: nothing of ours rests.
 StopLeavesNothing == (~MayQuote /\ Quiet) => rest = {}
+
+\* Nothing in flight: what rests cannot take the position beyond the limit as it is now, also after it was lowered.
+RestWithinLimit == Quiet => \A sd \in {-1, 1} :
+  LET S == {x \in rest : x.side = sd} IN S # {} => sd * pos + Sum([x \in S |-> x.leaves], S) <= lim
+
+\* A position beyond the limit can always be made smaller, unless an order of ours is there to do it already.
+CanReduce == (Quiet /\ Abs(pos) > lim) =>
+  \A s \in Quotes : Side(s) * pos < 0 /\ (~\E x \in rest : x.side = Side(s)) => PositionOk(s, 1)
 
 \* However the fills fall, the position stays inside the limit.
 PositionLimit == flat = 0 => Abs(VenuePos) <= MaxPos

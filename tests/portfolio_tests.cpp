@@ -75,6 +75,48 @@ TEST(StrictPull, WithoutItTheOrderStaysAtTheVenue) {  // the behaviour the flag 
     EXPECT_EQ(r.venue.resting(), 2u);
 }
 
+TEST(LimitLowered, PullsWhatCouldPassItAtOnce) {
+    for (const bool strict : {false, true}) for (const bool in_flight : {false, true}) {
+        auto c = Rig::config();
+        c.strict_pull = strict;
+        c.count_in_flight = true;
+        c.quote.quote_qty = Qty{400};
+        Rig r(c);
+        r.mm.on_book_changed(us(1'000));
+        if (!in_flight) { r.run(us(1'200)); ASSERT_EQ(r.venue.resting(), 2u); }
+        const Timestamp t = us(in_flight ? 1'010 : 1'200);
+        auto lim = r.mm.config().risk;
+        lim.max_position = Qty{500};  // 400 still fits: nothing happens
+        r.mm.set_risk_limits(lim, t);
+        EXPECT_EQ(count(r, JournalKind::CancelSent), 0u);
+        lim.max_position = Qty{200};  // the quoting limit stays at 2,000
+        r.mm.set_risk_limits(lim, t);
+        EXPECT_EQ(count(r, JournalKind::CancelSent), 2u);  // no book update was needed
+        r.run(us(2'000));
+        EXPECT_EQ(r.venue.resting(), 0u);
+        EXPECT_FALSE(r.mm.killed());
+    }
+}
+
+TEST(LimitLowered, ATooLargePositionIsWorkedDown) {
+    Rig r;
+    std::int64_t t = 1'000, pos = 0;
+    for (; pos < 800; t += 1'000) pos = r.buy(us(t));
+    auto lim = r.mm.config().risk;
+    lim.max_position = Qty{200};
+    r.mm.set_risk_limits(lim, us(t));
+    for (int i = 0; i < 20; ++i, t += 1'000) {
+        r.run(us(t));
+        r.mm.on_book_changed(us(t));
+        r.trade(Side::Sell, kAsk + 200, 200, us(t + 200));
+        EXPECT_LE(r.mm.position().shares().v, pos);
+        pos = r.mm.position().shares().v;
+    }
+    EXPECT_LE(pos, 200);
+    EXPECT_GE(pos, -200);
+    EXPECT_FALSE(r.mm.killed());
+}
+
 // The two gaps the TLA+ model found (docs/FORMAL.md), with the check that closes them and without it.
 TEST(CountInFlight, AFillThatCrossesAReplaceCannotPassTheLimit) {
     for (const bool on : {false, true}) {
