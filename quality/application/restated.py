@@ -1,18 +1,17 @@
 """How often the latest report of a number differs from the first one, on a sample of companies that were in the test."""
-import random
-
-SAMPLE = 120
-SEED = 1
 NUMBERS = ("assets", "income", "cash_flow", "gross_profit")
 FORMED = range(2012, 2025)
 
 
-def compare(panel, frames, sample=SAMPLE):
-    """{number: [relative change from the first to the latest report]} for the years in which the company was eligible."""
+def compare(panel, frames, pick):
+    """{number: [relative change from the first to the latest report]} for the years in which the company was eligible.
+
+    `pick` draws the sample from all companies.
+    """
     years = {y: panel.eligible(y) for y in FORMED}
     everyone = sorted(set().union(*years.values()))
     out = {n: [] for n in NUMBERS}
-    for cik in random.Random(SEED).sample(everyone, min(sample, len(everyone))):
+    for cik in pick(everyone):
         for number in NUMBERS:
             first = frames.first_reported(cik, number)
             for formed, known in years.items():

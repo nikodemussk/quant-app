@@ -9,6 +9,7 @@
 import argparse
 import datetime as dt
 import os
+import random
 
 from .adapters.french import FrenchLibrary
 from .adapters.sec import SecCompanies, SecFrames
@@ -35,7 +36,7 @@ def main():
         return
     panel, frames = build_panel(a.data, a.today)
     if a.command == "restated":
-        print("\n".join(restated.lines(restated.compare(panel, frames))))
+        print("\n".join(restated.lines(restated.compare(panel, frames, lambda everyone: random.Random(1).sample(everyone, min(120, len(everyone)))))))
         return
     if a.command == "check":
         print("\n".join(report.well_known(panel)))

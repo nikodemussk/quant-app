@@ -103,4 +103,109 @@ with `restated`). Industry codes are today's. These years are after most of the 
 
 ## Results
 
-Not run yet.
+**In one paragraph.** Neither test supports trading on financial statements. On published portfolios the combination that won 1963 to 2014 earned -0.80% a year long against
+short and +0.38% a year over the market since 2015: about nothing. On single companies the main rule earned 1.54% a year more than the average company, with an interval from
+-6.41% to 9.48%. All verdicts are "not settled": a small edge is not ruled out, and none is shown.
+The two tests share no data, but both cover US stocks in 2015 to 2025, so they are not two independent confirmations.
+
+### Test 1: published portfolios
+
+**Data check.** Our parsed months compound to the library's own yearly table for all four sorts checked (no mismatch in 62 to 99 years), and the spreads correlate 0.74 to 0.89 with the
+library's factors for the same characteristic.
+
+**Training, July 1963 to December 2014** (618 months, after costs, 95% intervals). "All six together" was best in both forms.
+
+| Candidate | Long against short | Sharpe | Long only, over the market | Sharpe |
+|---|---:|---:|---:|---:|
+| operating profitability | 1.83% (-1.47% to 5.12%) | 0.17 | 1.03% (-0.20% to 2.25%) | 0.25 |
+| low investment | 3.14% (0.05% to 6.23%) | 0.32 | 2.98% (1.14% to 4.82%) | 0.50 |
+| book to market | 4.18% (0.32% to 8.05%) | 0.35 | 4.18% (1.45% to 6.91%) | 0.48 |
+| low accruals | 2.56% (0.30% to 4.83%) | 0.32 | 1.79% (0.11% to 3.47%) | 0.31 |
+| low net issuance | 5.42% (2.40% to 8.45%) | 0.59 | 2.18% (0.76% to 3.59%) | 0.48 |
+| cash flow to price | 4.05% (0.52% to 7.58%) | 0.35 | 3.82% (1.53% to 6.11%) | 0.49 |
+| **all six together** | **3.53%** (1.65% to 5.41%) | **0.60** | **2.66%** (1.60% to 3.73%) | **0.79** |
+
+For 14 tries the chosen rule's intervals are 0.73% to 6.33% and 1.08% to 4.25%. Seven independent worthless rules would show a best Sharpe ratio of 0.19.
+
+**Test, January 2015 to October 2026** (142 months, after costs, run once): **not settled, both forms.**
+
+| All six together | Return a year | 97.5% interval | Sharpe | Worst fall | Market beta | Left after the market's part |
+|---|---:|---:|---:|---:|---:|---:|
+| **long against short** | **-0.80%** | -6.22% to 4.62% | -0.10 | 25.0% | -0.12 | 0.55% |
+| **long only, over the market** | **0.38%** | -2.41% to 3.17% | 0.10 | 12.3% | +0.01 | 0.25% |
+
+- *Costs do not decide it.* Before costs the two forms earned -0.05% and 0.51% a year. Long only breaks even at 0.40% per dollar traded; long against short is not
+  positive at any cost. At 1.2% a year of costs they give -1.75% and -0.69%.
+- The market itself earned 11.74% a year over bills in these years.
+
+The single sorts in the test years, without a verdict (plain 95% intervals):
+
+| Candidate | Long against short | Worst fall | Beta | Long only, over the market |
+|---|---:|---:|---:|---:|
+| operating profitability | 2.24% (-5.85% to 10.34%) | 48.7% | -0.25 | 1.25% (-0.96% to 3.46%) |
+| low investment | -3.25% (-11.05% to 4.56%) | 50.4% | -0.25 | -1.05% (-5.28% to 3.17%) |
+| book to market | -0.75% (-12.44% to 10.93%) | 61.8% | +0.18 | 2.56% (-6.43% to 11.55%) |
+| low accruals | 1.37% (-3.73% to 6.47%) | 22.6% | -0.04 | 2.29% (-1.06% to 5.63%) |
+| low net issuance | 2.74% (-4.36% to 9.85%) | 38.7% | -0.27 | 0.23% (-1.28% to 1.74%) |
+| cash flow to price | -7.17% (-16.66% to 2.32%) | 71.0% | -0.06 | -2.98% (-8.94% to 2.98%) |
+
+### Test 2: single companies
+
+**Checks of the approximate returns, before any rule was run: all three passed, nothing was changed.**
+
+1. Eight companies, picked before our numbers were computed. Median gap 0.7 points, largest 2.6.
+
+| Company | June to June | Ours | From web prices | Source |
+|---|---|---:|---:|---|
+| Newmont | 2012-13 | -35.2% | -36.0% | [digrin](https://www.digrin.com/stocks/detail/NEM/price) |
+| Caterpillar | 2015-16 | -7.3% | -6.7% | [digrin](https://www.digrin.com/stocks/detail/CAT/price) |
+| Boeing | 2019-20 | -48.2% | -48.7% | [digrin](https://www.digrin.com/stocks/detail/BA/price) |
+| Tesla (split in between) | 2020-21 | 212.1% | 214.7% | statmuse [2020](https://statmuse.com/money/ask/tesla-stock-price-june-2020), [2021](https://statmuse.com/money/ask/tesla-stock-price-june-2021) |
+| Netflix | 2021-22 | -66.8% | -66.9% | [digrin](https://www.digrin.com/stocks/detail/NFLX/price), [statmuse](https://statmuse.com/money/ask/netflix-price-jun-2022) |
+| Exxon Mobil | 2021-22 | 40.3% | 42.7% | [digrin](https://www.digrin.com/stocks/detail/XOM/price) |
+| Pfizer | 2022-23 | -29.6% | -27.5% | [digrin](https://www.digrin.com/stocks/detail/PFE/price) |
+| Eli Lilly | 2023-24 | 94.1% | 94.5% | [digrin](https://www.digrin.com/stocks/detail/LLY/price) |
+
+   These prices were read from web search results, not from the pages themselves. All eight are large companies; small ones are probably measured less well.
+
+2. Weighted by float against the market: correlation 0.982, mean gap -1.8 points a year. Finance, property and companies whose year does not end in December (Apple, Microsoft)
+   are missing from ours, so it should not be exact.
+3. Against prices paid for own shares: 306 pairs, correlation 0.784, median gap 9.5 points, mean gap +3.0 points (ours includes dividends).
+
+**Companies.** 653 (2011) to 1,477 (2022) a year. On average 48 a year were acquired during the holding year, about 2 failed or left for no clear reason, 48 left later and 21
+did not report a float: about 10% have an assumed return.
+
+**Restated numbers.** In a random sample of 120 companies, the number used differs from the first one reported by more than 1% in 5.4% (assets), 7.0% (income), 7.4% (cash flow) and
+17.7% (gross profit) of company years; by more than 10% in 1.3%, 3.2%, 2.2% and 9.0%. So most, not all, of the information is what a reader had at the time.
+
+**Test, 14 yearly results, June 2011 to June 2025, run once: all ten tries not settled.**
+
+| Rule | Best against worst fifth | 99.5% interval | Plain 95% | Sharpe | Worst fall | Beta | Harsh for longs | Harsh for shorts | Vanished left out |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| gross profitability | 2.15% | -7.11% to 11.42% | -3.78% to 8.09% | 0.21 | 15.5% | -0.37 | -1.23% | 1.25% | 1.64% |
+| health count | -1.13% | -11.44% to 9.18% | -7.73% to 5.48% | -0.10 | 47.1% | -0.50 | -4.89% | -2.31% | -1.55% |
+| cash backing | 2.00% | -7.01% to 11.00% | -3.77% to 7.76% | 0.20 | 16.0% | +0.44 | -2.59% | 1.38% | 1.92% |
+| net payback | 0.65% | -6.42% to 7.73% | -3.88% to 5.18% | 0.08 | 21.3% | -0.10 | -2.62% | -0.23% | 0.47% |
+| **combined rank** | **3.31%** | -9.64% to 16.26% | -4.99% to 11.60% | 0.23 | 24.4% | +0.33 | -0.54% | 2.19% | 3.09% |
+
+| Rule | Best fifth over all companies | 99.5% interval | Plain 95% | Sharpe | Harsh for longs | Costs doubled |
+|---|---:|---:|---:|---:|---:|---:|
+| gross profitability | 1.65% | -2.60% to 5.90% | -1.08% to 4.37% | 0.35 | -1.73% | 1.53% |
+| health count | -0.87% | -5.55% to 3.82% | -3.86% to 2.13% | -0.17 | -4.62% | -1.09% |
+| cash backing | 1.53% | -5.43% to 8.48% | -2.93% to 5.98% | 0.20 | -3.06% | 1.34% |
+| net payback | 0.31% | -3.23% to 3.84% | -1.96% to 2.57% | 0.08 | -2.97% | 0.15% |
+| **combined rank** | **1.54%** | -6.41% to 9.48% | -3.55% to 6.62% | 0.17 | -2.31% | 1.37% |
+
+Falls are measured between Junes; within a year they were deeper.
+
+- **The evidence is weak by construction.** For the combined rank only a true spread of 16.2 points a year, or 9.9 points over the average company, would have been found four times in five.
+- **One year carries the main rule.** Best against worst: 40.2% in 2020-21, -21.9% in 2019-20, 20.2% in 2021-22. The other eleven years average 0.7%.
+- **It hangs on companies that vanished.** If everything held long that left had lost half, no rule keeps a positive mean.
+- **Against the market** the combined rank's best fifth earned 1.14% a year more (-9.03% to 11.31%), with more risk.
+
+**What to do with it.** Do not trade it. Both test periods are now spent for these rules. `python3 -m quality portfolio` prints what the main rule would hold (231 companies on 29
+December 2026) for following it forward on paper; its first line says it is not supported.
+
+**Limits.** Industry codes are missing for a few funds, so some lending funds (New Mountain Finance, for example) slip into the universe; seen only in the printed portfolio and left as planned. The
+returns of 10% of companies are assumed. Portfolios are assumed to trade at the end of June, on statements then at least five days old, usually about four months,, and on a float a
+year old, which makes "cheap" stale. The final sale of the last holdings is not charged. Taxes are ignored.
