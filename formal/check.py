@@ -35,6 +35,10 @@ def link(*args: str, stdin: str | None = None) -> str:
     return r.stdout
 
 
+def last_line(result: tuple[bool, str]) -> tuple[bool, str]:
+    return result[0], result[1].splitlines()[-1]
+
+
 def passes(*args: str) -> tuple[bool, str]:
     r = subprocess.run([str(LINK), *args], capture_output=True, text=True)
     return r.returncode == 0, r.stdout.strip()
@@ -117,6 +121,9 @@ def link_checks() -> list[tuple[str, bool, str]]:
     out.append(("TLC's counterexamples on the C++ classes", True, found.strip().splitlines()[-1]))
     runs = link("random", "3000", "1").strip().splitlines()
     out.append(("invariants on the C++ classes", True, f"{runs[0]}; {runs[1]}"))
+    out.append(("the same with count_in_flight", *last_line(passes("findings", "fixed"))))
+    good, text = passes("random", "3000", "1", "fixed")
+    out.append(("invariants with count_in_flight", good, text.replace("\n", "; ")))
     days = [ROOT / "data/itch/subsets/20190730" / f"{s}_ITCH50.bin" for s in ("CSCO", "AMD", "QQQ")]
     for d in days:
         if not d.exists() or not tlc_jar():

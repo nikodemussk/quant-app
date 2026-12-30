@@ -75,6 +75,55 @@ TEST(StrictPull, WithoutItTheOrderStaysAtTheVenue) {  // the behaviour the flag 
     EXPECT_EQ(r.venue.resting(), 2u);
 }
 
+// The two gaps the TLA+ model found (docs/FORMAL.md), with the check that closes them and without it.
+TEST(CountInFlight, AFillThatCrossesAReplaceCannotPassTheLimit) {
+    for (const bool on : {false, true}) {
+        auto c = Rig::config();
+        c.count_in_flight = on;
+        c.quote.max_position = c.risk.max_position = c.quote.quote_qty = Qty{200};
+        Rig r(c);
+        r.level(Side::Sell, kAsk, 0);
+        r.level(Side::Sell, kAsk + 200, 1000);
+        r.mm.on_book_changed(us(1'000));
+        r.run(us(1'200));
+        r.mm.on_book_changed(us(1'200));  // 200 bid at kBid
+        ASSERT_TRUE(r.mm.bid().working());
+        r.level(Side::Buy, kBid + 100, 1000);
+        r.mm.on_book_changed(us(1'300));  // should move up
+        EXPECT_EQ(r.mm.bid().state, on ? OrderState::PendingCancel : OrderState::PendingReplace);
+        r.venue.on_event({us(1'310), MarketEventType::Execute, Side::Buy, Price{kBid - 100}, Qty{100}, 999});  // half of it fills on the way
+        r.run(us(1'400));
+        r.trade(Side::Buy, kBid, 200, us(1'600));
+        EXPECT_EQ(r.mm.position().shares().v, on ? 100 : 300);
+        EXPECT_EQ(r.mm.held_back() > 0, on);
+        EXPECT_FALSE(r.mm.killed());
+    }
+}
+
+TEST(CountInFlight, AnAskWaitsForABidOnItsWayToTheSamePrice) {
+    for (const bool on : {false, true}) {
+        auto c = Rig::config();
+        c.count_in_flight = on;
+        Rig r(c);
+        r.level(Side::Sell, kAsk, 0);
+        r.level(Side::Sell, kAsk + 200, 1000);
+        r.mm.on_book_changed(us(1'000));
+        r.run(us(1'200));
+        r.level(Side::Buy, kBid + 100, 1000);
+        r.mm.on_book_changed(us(1'300));  // the bid leaves for kBid + 100
+        ASSERT_EQ(r.mm.bid().state, OrderState::PendingReplace);
+        r.level(Side::Buy, kBid + 100, 0);
+        r.level(Side::Sell, kBid + 100, 1000);
+        r.mm.on_book_changed(us(1'320));  // and the ask wants the same price
+        EXPECT_EQ(r.mm.ask().state, on ? OrderState::PendingCancel : OrderState::PendingReplace);
+        // Nothing is stuck afterwards: both sides quote again, apart from each other.
+        for (int i = 0; i < 4; ++i) { r.run(us(1'500 + 200 * i)); r.mm.on_book_changed(us(1'500 + 200 * i)); }
+        r.run(us(3'000));
+        if (on) { ASSERT_TRUE(r.mm.bid().working() && r.mm.ask().working()); EXPECT_LT(r.mm.bid().price, r.mm.ask().price); }
+        EXPECT_FALSE(r.mm.killed());
+    }
+}
+
 TEST(StrictPull, QuotingAllowedAgainBeforeTheCancelLands) {
     Rig r;
     r.mm.on_book_changed(us(1'000));

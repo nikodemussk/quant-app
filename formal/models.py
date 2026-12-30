@@ -22,8 +22,8 @@ class Claim:
         return f"SPECIFICATION {'Fair' if self.temporal else 'Spec'}\nCONSTANTS {self.constants}\n{kind} {' '.join(self.properties)}\n"
 
 
-def orders(quotes='{"bid", "ask"}', prices="{1, 2}", sizes="{1}", sent=3, strict="TRUE", flatten="FALSE", fix="FALSE", venue="FALSE") -> str:
-    return (f"Quotes = {quotes} Prices = {prices} Sizes = {sizes} MaxPos = 2 MaxSent = {sent} StrictPull = {strict} "
+def orders(quotes='{"bid", "ask"}', prices="{1, 2}", sizes="{1}", sent=3, strict="TRUE", flatten="FALSE", fix="FALSE", venue="FALSE", limit=2) -> str:
+    return (f"Quotes = {quotes} Prices = {prices} Sizes = {sizes} MaxPos = {limit} MaxSent = {sent} StrictPull = {strict} "
             f"WithFlatten = {flatten} CountInFlight = {fix} VenueMayCancel = {venue}")
 
 
@@ -54,7 +54,7 @@ CLAIMS = [
     Claim("journal-power-fsync", "Journal", journal(deaths=3, power="TRUE", fsync="TRUE"), BOOKS),
     Claim("journal-comes-back", "Journal", journal(records=4), ("AlwaysBack",), temporal=True),
     Claim("watchdog", "Watchdog", WATCH + "FALSE", ("NoWarmNoQuotes", "LostMeansKilled")),
-    # ---- known gaps: these must stay refuted until the code changes
+    # ---- known gaps: these must stay refuted until the code changes. The limit and self-trade gaps are the default, count_in_flight off
     Claim("gap-limit-replace", "OrderFlow", orders(sizes="{1, 2}"), ("PositionLimit",), GAP, note="a fill crosses a replace"),
     Claim("gap-limit-ladder", "OrderFlow", orders(quotes=LADDER, prices="{1}", sizes="{2}"), ("PositionLimit",), GAP, note="the second order ignores the first, still in flight"),
     Claim("gap-self-trade", "OrderFlow", orders(), ("NoSelfTrades",), GAP, note="the check ignores orders in flight"),
@@ -65,9 +65,10 @@ CLAIMS = [
     Claim("gap-live-ids", "Journal", journal(live="TRUE"), ("IdsAreUnique",), GAP, note="a live venue is not built"),
     Claim("gap-live-orphans", "Journal", journal(live="TRUE", ahead="TRUE"), ("NoOrphans",), GAP, note="documented; needs a check against the venue"),
     Claim("gap-blind-rearm", "Watchdog", WATCH + "FALSE", ("RearmIsInformed",), GAP, note="a re-arm given before the kill clears it"),
-    # ---- the proposed fixes, checked before anyone writes them
+    # ---- fixes: the first three are the code with count_in_flight on (off by default), the last two are proposals
     Claim("fix-count-in-flight", "OrderFlow", orders(sizes="{1, 2}", fix="TRUE"), LIFE + ("PositionLimit", "NoSelfTrades")),
     Claim("fix-count-in-flight-ladder", "OrderFlow", orders(quotes=LADDER, prices="{1, 2}", fix="TRUE", sent=2), LIFE + ("PositionLimit", "NoSelfTrades")),
+    Claim("fix-count-in-flight-buys", "OrderFlow", orders(quotes='{"bid", "bid2"}', sizes="{2}", limit=4, fix="TRUE"), LIFE + ("PositionLimit",)),
     Claim("fix-write-ahead", "Journal", journal(live="TRUE", ahead="TRUE", records=5), BOOKS[:4]),
     Claim("fix-epoch-in-rearm", "Watchdog", WATCH + "TRUE", ("NoWarmNoQuotes", "LostMeansKilled", "RearmIsInformed")),
 ]

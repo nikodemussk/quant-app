@@ -16,7 +16,7 @@ CONSTANTS
   MaxSent,          \* bound: orders and replaces sent in one run
   StrictPull,       \* MarketMakerConfig::strict_pull (on in mm_engine, fix_client, paper_trader --pull-on-gap)
   WithFlatten,      \* the operator's Flatten may be used
-  CountInFlight,    \* proposed fix, not in the code: the checks also count orders in flight
+  CountInFlight,    \* MarketMakerConfig::count_in_flight (off by default): the checks also count orders in flight
   VenueMayCancel    \* the venue may cancel an order on its own
 
 VARIABLES

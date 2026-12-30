@@ -9,6 +9,7 @@
 //   formal_link journal [runs]             deaths at any byte of a write, then recovery, several times over
 //   formal_link findings                   replays TLC's counterexamples on the real classes
 //   formal_link random [runs] [seed]       random markets and operators against the invariants of OrderFlow.tla
+//   ... findings fixed, random N SEED fixed, audit fixed FILE...: with MarketMakerConfig::count_in_flight
 //   formal_link audit FILE...              recorded ITCH days: how often the known gaps are really reached
 //   formal_link trace FILE [lines]         the start of such a day's journal, for OrderFlowTrace.tla
 #include <cstdio>
@@ -253,8 +254,10 @@ struct Rig {
     MarketMaker<SimVenue, SimClock, MemoryJournal> mm;
     std::int64_t limit;
     explicit Rig(const MarketMakerConfig& c) : venue(SimVenueConfig{}), mm(c, venue, clock, journal), limit(c.risk.max_position.v) {}
+    static inline bool fixed = false;  // MarketMakerConfig::count_in_flight, for every configuration made here
     static MarketMakerConfig config(std::int64_t max_position, std::int64_t size) {
         MarketMakerConfig c;
+        c.count_in_flight = fixed;
         c.book_includes_own_orders = false;
         c.strict_pull = true;  // as mm_engine runs
         c.risk.max_msgs_per_second = 1'000'000;
@@ -276,7 +279,8 @@ void finding(const char* what, bool happened, const std::string& detail) {
     ++(happened ? shown : missing);
 }
 
-int findings() {
+int findings(bool fixed) {
+    Rig::fixed = fixed;
     {   // OrderFlow PositionLimit: a fill crosses a replace. The replace asks for the full size again.
         Rig r(Rig::config(200, 200));
         r.level(Side::Buy, 100'000, 1000); r.level(Side::Sell, 100'300, 1000);
@@ -310,6 +314,10 @@ int findings() {
         r.run(us(1'500));
         const auto a = r.audit();
         finding("our buy meets our own sell", a.self_trades > 0, std::to_string(a.self_trades) + " meeting at the venue, no check refused it");
+    }
+    if (fixed) {  // the three above are what count_in_flight is for
+        std::printf("%d of 3 still happen with count_in_flight\n", shown);
+        return shown == 0 ? 0 : 1;
     }
     {   // OrderFlow FlattenNeverFlips: the ask fills while its cancel is on the way, and the flatten sells it again.
         Rig r(Rig::config(2000, 200));
@@ -352,7 +360,8 @@ int findings() {
 
 // Random markets, fills and operators on the real market maker and venue. The invariants TLC proves for the model must
 // hold here too; the ones it refutes are counted.
-int random_runs(int runs, unsigned seed) {
+int random_runs(int runs, unsigned seed, bool fixed) {
+    Rig::fixed = fixed;
     long orders = 0, fills = 0, breaches = 0, disagree = 0, left = 0, over = 0, self = 0, quiet = 0;
     for (int n = 0; n < runs; ++n) {
         std::mt19937 g(seed + static_cast<unsigned>(n));
@@ -402,13 +411,14 @@ int random_runs(int runs, unsigned seed) {
     }
     std::printf("%d random sessions, %ld orders, %ld fills, %ld quiet moments compared\n", runs, orders, fills, quiet);
     std::printf("must be zero: illegal transitions %ld, disagreements with the venue %ld, orders left after a stop %ld\n", breaches, disagree, left);
-    std::printf("known gaps:   fills beyond the position limit %ld, meetings with our own order %ld\n", over, self);
-    return breaches + disagree + left == 0 && orders > 0 && fills > 0 && quiet > 0 ? 0 : 1;
+    std::printf(fixed ? "must be zero: fills beyond the position limit %ld, meetings with our own order %ld\n" : "known gaps:   fills beyond the position limit %ld, meetings with our own order %ld\n", over, self);
+    return breaches + disagree + left == 0 && (!fixed || over + self == 0) && orders > 0 && fills > 0 && quiet > 0 ? 0 : 1;
 }
 
-std::vector<JournalEvent> day(const std::string& file, std::int64_t& limit) {
+std::vector<JournalEvent> day(const std::string& file, std::int64_t& limit, bool fixed = false) {
     BacktestConfig cfg;
     cfg.mm.book_includes_own_orders = false;  // the configuration of the golden replay
+    cfg.mm.count_in_flight = fixed;
     limit = cfg.mm.risk.max_position.v;
     ReplaySession r(cfg);
     itch::EventSource<ReplaySession> src(r, 1 << 17);
@@ -418,10 +428,12 @@ std::vector<JournalEvent> day(const std::string& file, std::int64_t& limit) {
 }
 
 int audit(int n, char** files) {
+    const bool fixed = n > 0 && std::string(files[0]) == "fixed";
+    if (fixed) { --n; ++files; }
     for (int i = 0; i < n; ++i) {
         Audit a{0, {}, {}, {}};
         std::int64_t limit = 0;
-        const auto events = day(files[i], limit);
+        const auto events = day(files[i], limit, fixed);
         a.limit = limit;
         for (const auto& e : events) a.on(e);
         std::printf("%s orders %ld fills %ld limit %lld worst %lld over %ld self %ld breaches %ld\n", files[i], a.orders, a.fills, static_cast<long long>(limit),
@@ -454,10 +466,10 @@ int main(int argc, char** argv) {
     if (cmd == "prices") return prices();
     if (cmd == "rings") return rings();
     if (cmd == "journal") return journal_runs(argc > 2 ? std::atoi(argv[2]) : 500);
-    if (cmd == "findings") return findings();
-    if (cmd == "random") return random_runs(argc > 2 ? std::atoi(argv[2]) : 2000, argc > 3 ? static_cast<unsigned>(std::atoi(argv[3])) : 1);
+    if (cmd == "findings") return findings(argc > 2 && std::string(argv[2]) == "fixed");
+    if (cmd == "random") return random_runs(argc > 2 ? std::atoi(argv[2]) : 2000, argc > 3 ? static_cast<unsigned>(std::atoi(argv[3])) : 1, argc > 4 && std::string(argv[4]) == "fixed");
     if (cmd == "audit") return audit(argc - 2, argv + 2);
     if (cmd == "trace" && argc > 2) return trace(argv[2], argc > 3 ? static_cast<std::size_t>(std::atoi(argv[3])) : 1000);
-    std::fprintf(stderr, "usage: formal_link states|contracts|ledger|prices|rings|journal|findings|random [runs] [seed]|audit FILE...|trace FILE [lines]\n");
+    std::fprintf(stderr, "usage: formal_link states|contracts|ledger|prices|rings|journal|findings [fixed]|random [runs] [seed] [fixed]|audit FILE...|trace FILE [lines]\n");
     return 2;
 }

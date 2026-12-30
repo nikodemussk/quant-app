@@ -23,6 +23,21 @@ enum class RiskVerdict : std::uint8_t {
     Ok, KillSwitch, BadTick, BadLot, Collar, OrderSize, Notional, Position, Throttle, SelfTrade
 };
 
+// What our own open orders can still do, messages in flight included (formal/tla/OrderFlow.tla, CountInFlight).
+// Shares this order may still fill. A replace on its way asks for its full size again, whatever the old order fills first.
+[[nodiscard]] constexpr std::int64_t may_still_fill(const Order& o) noexcept {
+    if (o.free()) return 0;
+    return o.leaves.v + (o.state == OrderState::PendingReplace ? o.pending_qty.v : 0);
+}
+
+// Would an order at `px` trade with `other`, at the price it has or the one it is moving to? The old price matters only at
+// a venue that can refuse a replace and leave the order resting.
+[[nodiscard]] constexpr bool may_meet(Side side, Price px, const Order& other) noexcept {
+    if (other.free() || other.side == side) return false;
+    const auto crosses = [&](Price at) { return side == Side::Buy ? px >= at : px <= at; };
+    return crosses(other.price) || (other.state == OrderState::PendingReplace && crosses(other.pending_price));
+}
+
 class KillSwitch {
 public:
     void trip() noexcept { tripped_.store(true, std::memory_order_release); }

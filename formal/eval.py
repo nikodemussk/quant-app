@@ -114,6 +114,8 @@ def in_cpp(b: Bug, gtest: Path) -> list[tuple[str, str, float, str]]:
             found.append("ThreadSanitizer")
         if not run("formal_link", "random", "1000", "1")[0]:
             found.append("random sessions")
+        if not run("formal_link", "random", "1000", "1", "fixed")[0]:
+            found.append("random sessions with count_in_flight")
         if not run("formal_link", "findings")[0]:
             found.append("counterexamples")
         day = ROOT / "data/itch/subsets/20190730/CSCO_ITCH50.bin"

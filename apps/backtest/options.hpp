@@ -169,6 +169,7 @@ inline BacktestConfig read_config(const Args& a) {
     read_auction(a, cfg);
     // Safety behaviour of the live engine, off here so that recorded results stay reproducible.
     cfg.mm.strict_pull = a.on("--strict-pull", "0");
+    cfg.mm.count_in_flight = a.on("--count-in-flight", "0");
     cfg.session.flatten_when_killed = a.on("--flatten-when-killed", "1");
     return cfg;
 }

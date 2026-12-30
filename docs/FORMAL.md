@@ -17,16 +17,36 @@ TLC refuted these claims about the code. The first six were then reproduced on t
 
 | Gap | How it happens | In 924 recorded symbol-days | Matters |
 | --- | --- | --- | --- |
-| **Our buy can meet our own sell** | The self-trade check looks only at confirmed orders, not at those on their way | 737 times, on 168 of them | At a real exchange, yes: self-trades are a compliance matter |
-| **Position limit can be passed** | A replace asks for full size again while the old order is still filling | 2 fills on one day: 2,009 shares, limit 2,000 | Small in size, but a limit that is not a limit |
-| **Position limit with the ladder** | The second order ignores the first, which is still on its way | not measured: the ladder is off | Up to one order size too much; fix before using the ladder |
+| **Our buy can meet our own sell** (fix ready, off by default) | The self-trade check looks only at confirmed orders, not at those on their way | 737 times, on 168 of them | At a real exchange, yes: self-trades are a compliance matter |
+| **Position limit can be passed** (same fix) | A replace asks for full size again while the old order is still filling | 2 fills on one day: 2,009 shares, limit 2,000 | Small in size, but a limit that is not a limit |
+| **Position limit with the ladder** (same fix) | The second order ignores the first, which is still on its way | not measured: the ladder is off | Up to one order size too much; use the fix with the ladder |
 | **Flatten can turn a long position short** | A quote fills while its cancel is on the way, and Flatten sells those shares again | not measured: needs an operator | Yes: check the position after pressing Flatten |
 | Venue cancels during a replace | The state machine forbids it, so the kill switch trips | does not occur in replay | Fails safe; the OUCH and FIX adapters translate it |
 | Order id used twice after a crash | The order leaves before its journal record is written | cannot occur with the simulated venue | Must be fixed before any live venue |
 | Re-arm clears a kill nobody saw | A re-arm given just before the engine trips itself arrives just after. Read in the code, not reproduced | not measured | Yes, but rare: the command does not say which kill it is for |
 
-**The code was not changed.** A fix alters trading, and with it the recorded results and the frozen configuration, so that is your
-decision. The fixes are already checked as models: count orders in flight in both checks (`fix-count-in-flight`), write the journal
+### The fix for the first three: `--count-in-flight 1`
+
+Before a quote is sent, the engine then counts everything its own open orders can still do, messages on their way included. A quote that could
+break the limit or meet our own order waits for the next report. A replace that has to wait becomes a cancel. It covers quotes, not the hedge,
+the auction or a flatten.
+
+| | Off | On |
+| --- | --- | --- |
+| TLC, both rules, also with two buy orders | refuted | hold |
+| The three counterexamples on the C++ classes | 3 happen | 0 |
+| 3,000 random sessions: fills beyond the limit, meetings with our own order | 1,095 and 2,367 | 0 and 0 |
+| 924 recorded symbol-days, golden replay settings: the same two | 2 and 737 | 0 and 0 |
+| Orders sent on those days | 724,494 | 798,748 |
+| Frozen desk, 21 days, net a day (`tools/count_in_flight.py`) | $1,930 | $1,928 |
+
+The change in profit is -$2.1 a day, 95% -$18.2 to $14.1: no cost found. These days were used before and fills are simulated. At a real
+exchange a self-trade also costs fees and explanations, which the replay does not show.
+
+**It is off by default** in `backtest`, `futures_backtest`, `mm_engine` and `paper_trader`, so recorded results stay reproducible; `fix_client`
+has no option for it. With it off, the golden journals and the frozen desk's results are identical to before.
+
+**Still open:** Flatten, the order id after a crash, and the blind re-arm. For the last two a fix is checked as a model only: write the journal
 before sending (`fix-write-ahead`), put the number of the kill into the re-arm (`fix-epoch-in-rearm`).
 
 Documented limits show up as well, as they should: a power cut without `--journal-fsync 1`, and orders left behind without
@@ -46,7 +66,7 @@ Documented limits show up as well, as they should: a power cut without `--journa
 | `Ring.lean` | The same ring for every capacity and any number of messages |
 | `Ledger.lean` | Profit is exactly the sum over fills, their order does not matter, a crash is invisible, 64 bits last 1.8 billion fills |
 | `Contract.lean` | Futures prices convert there and back exactly, for all 17 contracts |
-| `Exposure.lean` | Counting orders in flight is enough to keep any position limit |
+| `Exposure.lean` | Counting orders in flight is enough to keep any position limit (what `--count-in-flight` does) |
 | `OrderState.lean` | A finished order never comes back; no order can get stuck |
 
 ## Does it describe the real code?
@@ -76,6 +96,9 @@ the second figure is flattering: read the first as the honest one.
 - **Missed by TLA+:** leaving out the extra cancel after an order in flight (a second mechanism catches it later) and a transition nobody uses.
 - **Missed by Lean:** a wrong fee formula and a wrong contract table. A proof cannot know that a definition is wrong; comparing with the C++ can.
 
+The table is from before the fix. Three slips planted in the fix itself, in the model and in the C++ code: TLC catches all three (one only after a
+claim with two larger buy orders was added), `formal_link` all three, the unit tests two.
+
 ## TLA+ against Lean
 
 | | TLA+ (TLC) | Lean 4 |
@@ -92,6 +115,12 @@ the second figure is flattering: read the first as the honest one.
 I wrote both sides, so the effort was not measured independently. The bugs were chosen by the author of the checks as well.
 
 **When Lean would win:** pricing or risk mathematics that must hold for every input, or a matching engine of our own.
+
+## The Java side
+
+TLA+ describes a design, not a language, so `ShmRing.tla` and `Watchdog.tla` already describe both ends of the ring. `MappedRing.java` was compared
+with the model by reading only: its steps are the same (copy the record, then publish the tail; read, then publish the head). What is missing is
+a program like `formal_link` that drives the Java classes. `WarmSelfTest` and `phase4_gate.py` test the two languages together.
 
 ## Limits
 

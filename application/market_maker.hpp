@@ -57,6 +57,11 @@ struct MarketMakerConfig {
     // until something else happens to it (the kill switch retries on the next book change). The backtest keeps it off, because the recorded golden
     // journals were made that way; every engine that trades must switch it on.
     bool strict_pull{false};
+    // Before a quote is sent, count what our own open orders can still do, also those whose last message is in flight:
+    // the position limit then holds whatever crosses on the way, and our buy cannot meet our own sell. Off, only confirmed
+    // orders count. Covers the quotes, not the hedge, the auction or a flatten. Off by default like strict_pull, because
+    // it changes which orders are sent (docs/FORMAL.md).
+    bool count_in_flight{false};
     SelectionPolicy selection;                 // live symbol selection
     // Position limit in money, 0 = off: the share limit becomes this much divided by the price, never above
     // quote.max_position, re-sized when the price has moved the limit by a tenth. Less than one lot: do not open.
@@ -369,6 +374,7 @@ public:
     [[nodiscard]] bool killed() const noexcept { return risk_.kill_switch().tripped(); }
     [[nodiscard]] std::int64_t risk_rejects() const noexcept { return risk_rejects_; }
     [[nodiscard]] std::int64_t throttled() const noexcept { return throttled_; }
+    [[nodiscard]] std::int64_t held_back() const noexcept { return held_back_; }  // quotes that had to wait (count_in_flight)
     [[nodiscard]] std::int64_t orders_sent() const noexcept { return orders_sent_; }
     [[nodiscard]] std::int64_t cancels_sent() const noexcept { return cancels_sent_; }
     [[nodiscard]] std::int64_t replaces_sent() const noexcept { return replaces_sent_; }
@@ -560,6 +566,18 @@ private:
         return o.side == Side::Buy ? q : -q;
     }
 
+    // Would this quote break the position limit, or meet an order of ours, if everything still open went against us?
+    // Not a breach: the answer changes with the next report, and that report makes us decide again.
+    [[nodiscard]] bool must_wait(const Order& o, const QuoteSide& want) const noexcept {
+        if (!cfg_.count_in_flight) return false;
+        std::int64_t open = want.qty.v;
+        for (const Order* x : {&bid_, &bid2_, &ask_, &ask2_}) {
+            if (x->side == o.side) open += may_still_fill(*x);  // o itself too: it can fill before its replace arrives
+            else if (may_meet(o.side, want.price, *x)) return true;
+        }
+        return sign(o.side) * quote_position() + open > risk_.limits().max_position.v;
+    }
+
     void work_side(Order& o, const Order& opposite, const QuoteSide& want, Timestamp ts) noexcept {
         if (o.in_flight()) return;  // one message in flight per side keeps the state machine simple
         if (!want.active()) {
@@ -576,6 +594,7 @@ private:
     }
 
     void send_new(Order& o, const Order& opposite, const QuoteSide& want, Timestamp ts) noexcept {
+        if (must_wait(o, want)) { ++held_back_; return; }
         const NewOrder n{next_id(), cfg_.instrument, o.side, want.price, want.qty, false};
         const RiskVerdict v = risk_.check(n, fair_.price, Qty{quote_position() + same_side_working(o)}, opposite, ts);
         if (v != RiskVerdict::Ok) { on_risk_reject(v, o.side, ts); return; }
@@ -588,6 +607,7 @@ private:
     }
 
     void send_replace(Order& o, const Order& opposite, const QuoteSide& want, Timestamp ts) noexcept {
+        if (must_wait(o, want)) { ++held_back_; send_cancel(o, ts); return; }  // the old price is no longer wanted
         const NewOrder n{o.id, cfg_.instrument, o.side, want.price, want.qty, false};
         const RiskVerdict v = risk_.check(n, fair_.price, Qty{quote_position() + same_side_working(o)}, opposite, ts);
         if (v != RiskVerdict::Ok) { on_risk_reject(v, o.side, ts); send_cancel(o, ts); return; }
@@ -754,6 +774,7 @@ private:
     BookTop last_top_{};
     std::int64_t risk_rejects_{0};
     std::int64_t throttled_{0};
+    std::int64_t held_back_{0};
     std::int64_t orders_sent_{0};
     std::int64_t cancels_sent_{0};
     std::int64_t replaces_sent_{0};

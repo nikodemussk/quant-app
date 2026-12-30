@@ -355,8 +355,8 @@ against a mock venue and QuickFIX, not certified by any venue. Try it with `fix_
 ## Formal verification
 
 TLA+ models of order flow, rings, crash recovery and the watchdog, Lean proofs of the books and price conversions, and a program that ties both to
-the C++ code: `python3 formal/check.py`. They found gaps that are **not fixed yet**, among them that our own buy and sell can meet and that a
-replace can pass the position limit. Findings, an eval with planted bugs, and TLA+ against Lean: `docs/FORMAL.md`.
+the C++ code: `python3 formal/check.py`. They found that our own buy and sell can meet and that a replace can pass the position limit:
+`--count-in-flight 1` fixes both and is **off by default**. Other gaps are still open. Findings, an eval with planted bugs, and TLA+ against Lean: `docs/FORMAL.md`.
 
 ## Fill model and its limits
 

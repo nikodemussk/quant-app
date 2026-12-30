@@ -312,6 +312,7 @@ int run(std::map<std::string, std::string>& a) {
     // the measuring mode that keeps quoting through gaps, which must reproduce the backtest order for order.
     const bool pull_on_gap = get("--pull-on-gap", "1") != "0";
     cfg.mm.strict_pull = pull_on_gap;
+    cfg.mm.count_in_flight = get("--count-in-flight", "0") == "1";
     cfg.session.flatten_when_killed = !pull_on_gap;
 
     Desk desk(names, cfg, pull_on_gap);

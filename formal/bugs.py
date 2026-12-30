@@ -115,6 +115,20 @@ BUGS = [
         ("Contract.lean", '⟨"ZT", 2000, 256⟩', '⟨"ZT", 2000, 128⟩'), ((SPEC, '"2-Year T-Note", 2\'000, 256,', '"2-Year T-Note", 2\'000, 128,'),)),
 ]
 
+# Slips in the fix itself (MarketMakerConfig::count_in_flight), added with it, after the counts in docs/FORMAL.md were made.
+RISK = "domain/risk/pre_trade_risk.hpp"
+BUGS += [
+    Bug("fix-forgets-replace-size", "the size a replace asks for is not counted", ("fix-count-in-flight", "fix-count-in-flight-ladder", "fix-count-in-flight-buys"),
+        ("OrderFlow.tla", "THEN Max(ord[x].leaves, 0) + ord[x].pq ELSE", "THEN Max(ord[x].leaves, 0) ELSE"),
+        cpp=((RISK, "o.leaves.v + (o.state == OrderState::PendingReplace ? o.pending_qty.v : 0)", "o.leaves.v"),)),
+    Bug("fix-forgets-own-rest", "what the replaced order can still fill is not counted", ("fix-count-in-flight",),
+        ("OrderFlow.tla", "IF CountInFlight /\\ Working(ord[s].st) THEN Side(s) * ord[s].leaves ELSE 0", "0"),
+        cpp=((MM, "if (x->side == o.side) open", "if (x == &o) continue;\n            if (x->side == o.side) open"),)),
+    Bug("fix-forgets-new-price", "the price a replace is moving to is not looked at", ("fix-count-in-flight",),
+        ("OrderFlow.tla", "/\\ (ord[o].pq > 0 => ~Crosses(s, px, ord[o].ppx))", ""),
+        cpp=((RISK, " || (other.state == OrderState::PendingReplace && crosses(other.pending_price))", ""),)),
+]
+
 # Edits that change nothing that matters. A check that complains about one of these raises a false alarm.
 HARMLESS = [
     Bug("ring-full-test-with->=", "at least full instead of exactly full", ("spsc-2",),
