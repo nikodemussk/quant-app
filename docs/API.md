@@ -68,7 +68,7 @@ When the session ends the stream sends `event: signedout` and closes: go to the 
 | POST | Body | Result |
 | --- | --- | --- |
 | `/api/kill` | `{"reason": "..."}` (optional) | command |
-| `/api/rearm` | `{"reason": "..."}` (required) | command |
+| `/api/rearm` | `{"reason": "...", "killId": 1798478187218}` (both required; `killId` is `engine.killId` of the state the person looked at) | command. Refused by the engine after another kill |
 | `/api/enable` | `{"symbol": "INTC", "on": true}` | list of commands |
 | `/api/flatten` | `{"symbol": "INTC"}` | list of commands |
 | `/api/overlay` | `{"symbol": "INTC", "level": 0, "reason": "..."}`, level 0 normal, 1 caution, 2 paused | list of commands |

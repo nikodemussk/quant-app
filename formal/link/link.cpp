@@ -217,6 +217,7 @@ struct Audit {
     std::int64_t limit;
     std::map<std::uint64_t, Resting> sent, rest;
     std::map<std::uint64_t, bool> crossing;  // immediate-or-cancel: a flatten
+    [[nodiscard]] std::size_t crossing_orders() const { return static_cast<std::size_t>(std::ranges::count_if(crossing, [](const auto& c) { return c.second; })); }
     std::int64_t pos{0}, worst{0};
     long fills{0}, over{0}, self_trades{0}, breaches{0}, orders{0}, flips{0};  // flips: a flatten that went through zero
 
@@ -388,11 +389,13 @@ int random_runs(int runs, unsigned seed, bool fixed) {
             r.mm.on_book_changed(us(t));
             if (flattens && press() % 50 == 0) {
                 r.mm.enable(false, us(t));
+                const std::size_t before = r.audit().crossing_orders();
                 (void)r.mm.flatten(us(t));
                 ++pressed;
                 if (press() % 2 == 0) {
                     for (int i = 0; i < 3; ++i) { t += 400; r.run(us(t)); }
-                    if (r.mm.flattening() || r.venue.resting() != 0) ++waiting;
+                    // Still at it is fine only if an order went out and the book had too little for it.
+                    if (r.venue.resting() != 0 || (r.mm.flattening() && r.audit().crossing_orders() == before)) ++waiting;
                 }
             }
             if (changes && change() % 40 == 0) {  // the risk limit alone, as the console can

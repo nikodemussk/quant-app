@@ -43,7 +43,7 @@ inline constexpr std::uint16_t kAllSymbols = 0xFFFF;
 // Snapshot.flags
 inline constexpr std::uint32_t kFlagOperatorOn = 1u << 0, kFlagInSession = 1u << 1, kFlagQuoting = 1u << 2,
                                kFlagKilled = 1u << 3, kFlagFeedOk = 1u << 4, kFlagSessionOver = 1u << 5,
-                               kFlagCaution = 1u << 6, kFlagEventPause = 1u << 7;
+                               kFlagCaution = 1u << 6, kFlagEventPause = 1u << 7, kFlagFlattening = 1u << 8;
 
 // All strategy and risk parameters, as one block: the warm path sends it whole and the engine echoes it.
 struct ParamsBlock {

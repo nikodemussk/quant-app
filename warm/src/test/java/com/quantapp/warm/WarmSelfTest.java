@@ -346,7 +346,7 @@ public final class WarmSelfTest {
         check(counts.getOrDefault(Wire.SNAPSHOT, 0) == 300 && counts.size() == 7, "all 306 records arrived: " + counts);
         check(tel.producerHeartbeatNs() == 123, "producer heartbeat readable");
         boolean ok = ctl.write(Wire.CMD_ENABLE, Wire.enable(1, 3, true)) && ctl.write(Wire.CMD_KILL, Wire.simple(2))
-                && ctl.write(Wire.CMD_REARM, Wire.simple(3)) && ctl.write(Wire.CMD_SET_PARAMS, Wire.setParams(4, Wire.ALL_SYMBOLS, sample()))
+                && ctl.write(Wire.CMD_REARM, Wire.rearm(3, 1_800_000_000_123L)) && ctl.write(Wire.CMD_SET_PARAMS, Wire.setParams(4, Wire.ALL_SYMBOLS, sample()))
                 && ctl.write(Wire.CMD_FLATTEN, Wire.flatten(5, 3)) && ctl.write(Wire.CMD_SET_SPEED, Wire.speed(6, 120.5))
                 && ctl.write(Wire.CMD_SET_OVERLAY, Wire.overlay(7, 3, 2, -0.25));
         check(ok, "commands written for the C++ check");

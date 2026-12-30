@@ -74,6 +74,7 @@ final class ConsoleView {
         m.put("inSession", s.has(Snapshot.IN_SESSION));
         m.put("quoting", s.has(Snapshot.QUOTING));
         m.put("killed", s.has(Snapshot.KILLED));
+        m.put("flattening", s.has(Snapshot.FLATTENING));
         m.put("feedOk", s.has(Snapshot.FEED_OK));
         m.put("sessionOver", s.has(Snapshot.SESSION_OVER));
         m.put("overlay", s.has(Snapshot.EVENT_PAUSE) ? 2 : s.has(Snapshot.CAUTION) ? 1 : 0);

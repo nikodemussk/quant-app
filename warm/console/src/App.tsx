@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AuditEntry, PARAM_INFO, Params, Session, SIGNED_OUT, State, SymbolRow, User, get, int, post, px, safeUrl, usd } from './api'
+import { AuditEntry, Command, PARAM_INFO, Params, Session, SIGNED_OUT, State, SymbolRow, User, get, int, post, px, safeUrl, usd } from './api'
 import { Explorer } from './Explorer'
 import { Login } from './Login'
 import { Replay } from './Replay'
@@ -40,6 +40,7 @@ function useStream(): { state: State | null; live: boolean } {
 }
 
 function status(s: SymbolRow): { label: string; cls: string } {
+  if (s.flattening) return { label: 'Flattening', cls: 'warn' }
   if (s.killed) return { label: 'Killed', cls: 'bad' }
   if (s.feedOk === false) return { label: 'Feed gap', cls: 'warn' }
   if (s.overlay === 2 && s.operatorOn && s.inSession) return { label: 'Event pause', cls: 'warn' }
@@ -107,7 +108,8 @@ function Console({ user, refresh, signOut }: { user: User; refresh: () => void; 
 
   const act: Act = async (path, body, done) => {
     try {
-      await post(path, body)
+      const failed = [await post<Command | Command[] | null>(path, body)].flat().find((c) => c?.status === 'FAILED')
+      if (failed) throw new Error(`Not sent: ${failed.result}`)
       if (done) setToast({ text: done, bad: false })
       return true
     } catch (e) {
@@ -145,10 +147,10 @@ function Console({ user, refresh, signOut }: { user: User; refresh: () => void; 
             <button className="rearm" disabled={!user.canTrade} title={user.canTrade ? '' : 'A viewer cannot re-arm'} onClick={() => {
               const killId = state?.engine.killId  // the kill on the screen now, not a later one
               const reason = prompt('Re-arm the kill switch. What did you check, and why is it safe?')
-              if (reason?.trim()) act('/api/rearm', { reason, killId }, 'Re-arm sent. Refused if there was another kill meanwhile: see Log')
+              if (reason?.trim()) act('/api/rearm', { reason, killId }, 'Re-arm sent. Refused if there was another kill meanwhile: see Events')
             }}>Re-arm</button>
           )}
-          <button className="kill" onClick={() => act('/api/kill', { reason: 'operator kill from console' }, 'Kill switch tripped')}>KILL</button>
+          <button className="kill" onClick={() => act('/api/kill', { reason: 'operator kill from console' }, 'Kill sent')}>KILL</button>
         </div>
       </header>
 
@@ -238,7 +240,7 @@ function Desk({ state, act, canTrade }: { state: State; act: Act; canTrade: bool
                   <button onClick={() => act('/api/enable', { symbol: s.symbol, on: !s.operatorOn }, `${s.symbol} ${s.operatorOn ? 'off' : 'on'}`)}>
                     {s.operatorOn ? 'Turn off' : 'Turn on'}
                   </button>
-                  <button onClick={() => confirm(`Flatten ${s.symbol}? Quoting stops and the position is crossed out.`) && act('/api/flatten', { symbol: s.symbol }, `${s.symbol} flattening`)}>
+                  <button onClick={() => confirm(`Flatten ${s.symbol}? Quoting stops and the position is crossed out.`) && act('/api/flatten', { symbol: s.symbol }, `${s.symbol}: flatten sent`)}>
                     Flatten
                   </button></>}
                 </td>

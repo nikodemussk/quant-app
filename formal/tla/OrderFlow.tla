@@ -42,7 +42,7 @@ Init == /\ ord = [s \in Slots |-> None]
         /\ pos = 0 /\ killed = FALSE /\ enabled = TRUE /\ breach = FALSE
         /\ sent = 0 /\ req = <<>> /\ rep = <<>> /\ rest = {} /\ crossed = FALSE /\ flat = 0 /\ lim = MaxPos
 
-Waiting  == ord["flat"].chased           \* a Flatten was asked for and waits for our quotes to come back
+Waiting  == ord["flat"].chased           \* a Flatten is not done yet
 MayQuote == enabled /\ ~killed /\ ~Waiting
 Forget(o) == [o EXCEPT !["flat"].chased = FALSE]
 
@@ -130,19 +130,19 @@ LowerLimit ==
   /\ UNCHANGED <<pos, killed, enabled, breach, sent, rep, rest, crossed, flat>>
 
 \* The operator's Flatten: quoting off and every quote pulled. When the last one is known to be gone, the whole position
-\* goes as an immediate-or-cancel order that no risk check sees.
+\* goes as an immediate-or-cancel order that no risk check sees. What that leaves over goes again (bounded by MaxSent here).
 Flatten ==
   /\ WithFlatten /\ flat = 0 /\ ~Waiting /\ sent < MaxSent /\ Free(ord["flat"].st)
   /\ enabled' = FALSE
   /\ LET p == PullAll(ord, req, Quotes) IN ord' = [p[1] EXCEPT !["flat"].chased = TRUE] /\ req' = p[2]
   /\ UNCHANGED <<pos, killed, breach, sent, rep, rest, crossed, flat>>
-AllBack == \A s \in Quotes : Free(ord[s].st)
+AllBack == \A s \in Slots : Free(ord[s].st)
 FlattenSend ==
   /\ Waiting /\ AllBack /\ flat' = pos
-  /\ IF pos = 0 THEN ord' = Forget(ord) /\ UNCHANGED <<sent, req>>
+  /\ IF pos = 0 \/ sent = MaxSent THEN ord' = Forget(ord) /\ UNCHANGED <<sent, req>>
      ELSE LET sd == IF pos > 0 THEN -1 ELSE 1
           IN /\ sent' = sent + 1
-             /\ ord' = [ord EXCEPT !["flat"] = [None EXCEPT !.id = sent + 1, !.st = "PendingNew", !.side = sd, !.leaves = Abs(pos)]]
+             /\ ord' = [ord EXCEPT !["flat"] = [None EXCEPT !.id = sent + 1, !.st = "PendingNew", !.side = sd, !.leaves = Abs(pos), !.chased = TRUE]]
              /\ req' = Append(req, [k |-> "New", id |-> sent + 1, side |-> sd, px |-> 0, q |-> Abs(pos), ioc |-> TRUE])
   /\ UNCHANGED <<pos, killed, enabled, breach, rep, rest, crossed>>
 

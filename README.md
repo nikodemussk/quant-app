@@ -268,9 +268,8 @@ python3 tools/fresh_day.py data/itch/subsets/YYYYMMDD
 ```
 
 Error bars, break-even grid, PnL breakdown, and one frozen-configuration run per unseen day. See `docs/STATISTICS.md`.
-Unseen days: 2019 to 2021 (7 days) mean $1,177 a day, not settled; December 2025 (8 days) mean -$30,290 a day, refuted.
-Do not trade that configuration (round 7, `docs/FRESH_DAYS.md`). Its successor, round 8, earned a simulated $2,029 a day on
-three unseen days of 2026 (95% $760 to $3,297), nearly all of it exchange rebate: promising, thin, not ready for real money (`docs/ROUND8.md`).
+**Do not trade the stock market maker.** On all 22 recorded days it loses money, about $1,630 a day. Profits reported before 30 December 2026 came
+from an error in the simulated fills: `docs/FILL_ERROR.md`.
 
 ## Treasury and mortgage futures
 

@@ -116,6 +116,7 @@ public:
         dirty_ = false;
         const BookTop others = cfg_.book_includes_own_orders ? without_own(top) : top;
         estimate_fair_value(others, same_top, ts);
+        if (flattening_ && (!same_top || flatten_tries_ == 0)) [[unlikely]] (void)flatten_when_clear(ts);
         if (risk_.kill_switch().tripped()) [[unlikely]] {
             pull_quotes(ts);  // an order still in flight when the switch tripped could not be cancelled then
             return;
@@ -177,7 +178,8 @@ public:
         if (o == &close_ && is_terminal(o->state)) closing_ = 0;
         // A chased order must be seen as leaving, even if quoting was allowed again meanwhile.
         if (is_quote(o) && (o->cancel_chased || (cfg_.strict_pull && !may_quote()))) send_cancel(*o, r.ts);
-        if (flattening_) [[unlikely]] (void)flatten_when_clear(r.ts);
+        // What an earlier try left waits for the touch to move.
+        if (flattening_ && (flatten_tries_ == 0 || position_.shares().v + closing_ == 0)) [[unlikely]] (void)flatten_when_clear(r.ts);
     }
 
     // ---- driving port: timers (the warm path's recalibration, simulated in-process) -
@@ -284,8 +286,9 @@ public:
         pull_quotes(ts);
     }
 
-    // Crash recovery, before trading: the books the journal proves, and an id that no earlier order can have reached
-    // (ejournal::id_after_crash).
+    // Before trading: order ids go on after this one.
+    void continue_ids_after(std::uint64_t id) noexcept { last_id_ = std::max(last_id_, id); }
+    // Crash recovery, before trading: the books the journal proves, and the last order id used (ids never repeat).
     void restore(const Position& p, std::uint64_t last_order_id) noexcept {
         position_ = p;
         last_id_ = last_order_id;
@@ -349,20 +352,23 @@ public:
     }
     [[nodiscard]] std::int64_t closing_shares() const noexcept { return closing_; }  // signed, waiting for the auction
 
-    // Cross the spread to get flat, e.g. before the close. Everything of ours is called back first; the order leaves once
-    // the venue has confirmed that nothing is left, for whatever the position is by then. Sent earlier, it could sell
-    // again what a quote sells while its cancel is on the way. No quotes until then. Switching quoting on again or
-    // tripping the kill switch takes back a flatten that is still waiting. Returns true if the order left at once.
+    // Cross the spread to get flat, e.g. before the close. Everything of ours is called back first; an order for whatever
+    // the position is by then leaves once the venue has confirmed that nothing is left. Sent earlier, it could sell again
+    // what a quote sells while its cancel is on the way. Nobody to trade with, or not enough: it tries again when the
+    // touch moves, kFlattenTries orders in all. No quotes until then. Switching quoting on again or tripping the kill
+    // switch takes it back. Returns true if an order left at once.
     // This sends an order even while the kill switch is tripped. An operator's flatten is meant to; whether a
     // schedule may is the caller's policy (SessionTimes::flatten_when_killed).
+    static constexpr int kFlattenTries = 5;
     bool flatten(Timestamp ts) noexcept {
         pull_quotes(ts);
         for (Order* o : {&bid_, &ask_, &bid2_, &ask2_}) chase(*o, ts);
-        hedge_shares_ = 0;  // one book from here on: all of it goes
+        if (!flattening_) flatten_tries_ = 0;
         flattening_ = true;
         return flatten_when_clear(ts);
     }
-    [[nodiscard]] bool flattening() const noexcept { return flattening_; }  // waiting for our orders to come back
+    void stop_flattening() noexcept { flattening_ = false; }
+    [[nodiscard]] bool flattening() const noexcept { return flattening_; }  // not done, and not given up
 
     // ---- queries ----------------------------------------------------------------------
     [[nodiscard]] const OrderBook& book() const noexcept { return book_; }
@@ -664,19 +670,22 @@ private:
         if (cfg_.strict_pull) for (Order* o : {&bid_, &ask_, &bid2_, &ask2_}) chase(*o, ts);
     }
 
-    // One attempt, once none of our orders can trade any more; an earlier flatten counts as one of them.
+    // One order, once none of ours can trade any more; an earlier flatten counts as one of them.
     bool flatten_when_clear(Timestamp ts) noexcept {
         for (const Order* o : {&bid_, &ask_, &bid2_, &ask2_, &hedge_, &flat_}) if (!o->free()) return false;
-        flattening_ = false;
+        hedge_shares_ = 0;  // one book from here on: all of it goes
         const std::int64_t pos = position_.shares().v + closing_;
+        if (pos == 0 || flatten_tries_ >= kFlattenTries) { flattening_ = false; return false; }
         const BookTop top = book_.top();
-        if (pos == 0 || !top.two_sided()) return false;
         const Side side = pos > 0 ? Side::Sell : Side::Buy;
-        const Price limit = side == Side::Sell ? top.bid - cfg_.tick * 5 : top.ask + cfg_.tick * 5;
+        const Price touch = side == Side::Sell ? top.bid : top.ask;
+        if (touch.is_none()) return false;
+        const Price limit = side == Side::Sell ? touch - cfg_.tick * 5 : touch + cfg_.tick * 5;
         const NewOrder o{next_id(), cfg_.instrument, side, limit, Qty{pos > 0 ? pos : -pos}, true};
         flat_ = Order{o.id, side, limit, o.qty, o.qty, {}, OrderState::Idle};
         (void)flat_.transition(OrderState::PendingNew);
         journal_.record({ts, JournalKind::OrderSent, side, 1, o.id, limit, o.qty});
+        ++flatten_tries_;
         return gw_.send(o, ts);
     }
 
@@ -686,7 +695,9 @@ private:
         for (const Side side : {Side::Buy, Side::Sell}) {
             std::int64_t open = 0;
             for (const Order* o : {&bid_, &bid2_, &ask_, &ask2_}) if (o->side == side) open += may_still_fill(*o);
-            if (open == 0 || sign(side) * quote_position() + open <= risk_.limits().max_position.v) continue;
+            if (open == 0) continue;
+            for (const Order* o : {&flat_, &close_}) if (o->side == side) open += may_still_fill(*o);
+            if (sign(side) * quote_position() + open <= risk_.limits().max_position.v) continue;
             for (Order* o : {&bid_, &bid2_, &ask_, &ask2_}) if (o->side == side) { send_cancel(*o, ts); chase(*o, ts); }
         }
     }
@@ -808,6 +819,7 @@ private:
     bool feed_ok_{true};
     bool dirty_{true};
     bool stopped_{false}, size_blocked_{false}, flattening_{false};
+    int flatten_tries_{0};
     Qty share_limit_{}, share_qty_{};
     BookTop last_top_{};
     std::int64_t risk_rejects_{0};

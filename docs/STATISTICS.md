@@ -1,5 +1,8 @@
 # How much do the backtests actually show?
 
+> **Withdrawn on 30 December 2026.** The dollar results below came from a simulator that gave fills nobody could have had. Corrected, the desk loses
+> money on every recorded day: [FILL_ERROR.md](FILL_ERROR.md). Kept as a record.
+
 Short answer: the published results are consistent with a real edge, and three days cannot establish one. The most useful
 next step is new days, run once each with the frozen configuration.
 

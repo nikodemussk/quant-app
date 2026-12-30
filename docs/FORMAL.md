@@ -20,10 +20,10 @@ TLC refuted these claims about the code. The first six were then reproduced on t
 | **Our buy can meet our own sell** (fixed) | The self-trade check looks only at confirmed orders, not at those on their way | 737 times, on 168 of them | At a real exchange, yes: self-trades are a compliance matter |
 | **Position limit can be passed** (fixed) | A replace asks for full size again while the old order is still filling | 2 fills on one day: 2,009 shares, limit 2,000 | Small in size, but a limit that is not a limit |
 | **Position limit with the ladder** (fixed) | The second order ignores the first, which is still on its way | not measured: the ladder is off | Up to one order size too much; use the fix with the ladder |
-| **Flatten can turn a long position short** | A quote fills while its cancel is on the way, and Flatten sells those shares again | not measured: needs an operator | Yes: check the position after pressing Flatten |
+| **Flatten can turn a long position short** (fixed) | A quote fills while its cancel is on the way, and Flatten sells those shares again | not measured: needs an operator. In a contest on 20 of them, 14 of about 4,640 presses | Yes |
 | Venue cancels during a replace | The state machine forbids it, so the kill switch trips | does not occur in replay | Fails safe. The FIX adapter translates it; the OUCH adapter does not when a cancel already follows the replace |
-| Order id used twice after a crash | The order leaves before its journal record is written | cannot occur with the simulated venue | Must be fixed before any live venue |
-| Re-arm clears a kill nobody saw | A re-arm given just before the engine trips itself arrives just after. Read in the code, not reproduced | not measured | Yes, but rare: the command does not say which kill it is for |
+| Order id used twice after a crash (fixed) | The order leaves before its journal record is written | cannot occur with the simulated venue | At a live venue, yes |
+| Re-arm clears a kill nobody saw (fixed) | A re-arm given just before the engine trips itself arrives just after | not measured | Yes, but rare |
 
 ### The fix for the first three: `count_in_flight`
 
@@ -56,7 +56,7 @@ stay reproducible, and take `--count-in-flight 1`. `fix_client` has no option fo
 
 **An independent review tried to break it** with its own random generator, all sequences of five events (983,040) and the FIX and OUCH mock venues. With
 ordinary quoting it found no violation. It found two ways past the limit around a flatten and an on-close order; those are closed now, except
-that a quote already open when a flatten or an on-close order is sent can still fill as well (the Flatten gap above; 4 fills in 8,000 random
+that a quote already open when an on-close order is sent can still fill as well (4 fills in 8,000 random
 sessions with an auction, which neither program uses). The attack programs are not in the repository.
 
 **Small limits are costly.** Near the limit a replace becomes cancel, wait, new. In that review's replay of recorded days:
@@ -80,11 +80,34 @@ all 43 positions beyond it came down. Four bugs planted in these two fixes are c
 fingerprint are unchanged.
 
 - A fill can still arrive before the cancel does: about one round trip.
-- **Lower the quoting limit too.** With the risk limit alone below the quote size, the engine stops quoting and does not say why.
+- A risk limit below the quote size now shrinks the quotes. Before, the engine went silent.
+- With the ladder (off by default), use `count_in_flight` as the trading programs do. Without it, both levels can leave at once and still pass a
+  lowered limit.
 - `--max-pos-usd` is a target for the quoter. The check protects the limit in shares.
 
-**Still open:** Flatten, the order id after a crash, and the blind re-arm. For the last two a fix is checked as a model only: write the journal
-before sending (`fix-write-ahead`), put the number of the kill into the re-arm (`fix-epoch-in-rearm`).
+### The last three: Flatten, order ids, re-arm
+
+**Flatten** first calls back every order of ours and sends one order for the whole position when the exchange has confirmed that nothing is left. Four designs
+competed on 20 recorded symbol-days (about 4,640 presses) and in a hostile random market (31,750 presses):
+
+| Design | Wrong side, recorded | Wrong side, random | Not flat, random |
+| --- | --- | --- | --- |
+| Send at once (before) | 14 (1,463 shares) | 8,835 | 3,389 |
+| **Wait, then one order** (chosen) | 2 (116 shares) | 0 | 0 |
+| Send the safe part at once, the rest later | 2 | 0 | 0 |
+| The same with retries | 2 | 0 | 0 |
+
+The two that remain are our own quote filling during the round trip; the order that follows cleans them up. Waiting costs one more round trip, 150 instead of 75 µs.
+
+An independent reviewer then broke the first version: it gave up silently when one side of the book was empty, a hedge on its way upset the books, a kill cancelled a
+scheduled flatten for good, and over OUCH a cancel sent behind a replace was lost, so it waited for ever. All fixed, each with a test. It now needs only the side it
+trades with, retries when the price moves (five orders at most), and the console shows *Flattening* and raises an alert after five seconds.
+
+**Order ids** start at the clock (ten per millisecond) with every engine, so none returns after a crash. **A re-arm** names the kill the person saw; after another
+one it is refused.
+
+**Still open, for a live venue only:** if the confirmation of a cancel never comes, Flatten waits and alerts; a person has to act. If the computer's clock is set
+back between two engines, ids can repeat.
 
 Documented limits show up as well, as they should: a power cut without `--journal-fsync 1`, and orders left behind without
 `strict_pull`. All gaps are listed in `formal/models.py` as claims that must stay refuted, so a fix is noticed.

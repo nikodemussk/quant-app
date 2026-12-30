@@ -148,17 +148,16 @@ BUGS += [
 BUGS += [
     Bug("flatten-does-not-wait", "the flatten leaves while our quotes can still trade", ("orders-flatten",),
         ("OrderFlow.tla", "/\\ Waiting /\\ AllBack /\\", "/\\ Waiting /\\"),
-        cpp=((MM, "if (!o->free()) return false;\n        flattening_ = false;", "if (o == &flat_ && !o->free()) return false;\n        flattening_ = false;"),)),
+        cpp=((MM, "if (!o->free()) return false;\n        hedge_shares_ = 0;", "if (o == &flat_ && !o->free()) return false;\n        hedge_shares_ = 0;"),)),
     Bug("flatten-quotes-on", "quotes go out while a flatten waits", (),
         cpp=((MM, "!enabled_ || !feed_ok_ || flattening_", "!enabled_ || !feed_ok_"),)),
     Bug("flatten-stuck", "nobody looks again when a cancel is confirmed", ("orders-flatten-goes-out",),
-        ("OrderFlow.tla", "\\/ FlattenSend \\/ Report", "\\/ Report"),
-        cpp=((MM, "        if (flattening_) [[unlikely]] (void)flatten_when_clear(r.ts);\n", ""),)),
+        ("OrderFlow.tla", "/\\ Waiting /\\ AllBack", "/\\ Waiting /\\ FALSE"),
+        cpp=((MM, "(void)flatten_when_clear(r.ts);", ""),)),
     Bug("rearm-ignores-the-kill", "a re-arm clears a kill its giver has not seen", ("watchdog",),
         ("Watchdog.tla", " \\/ (EpochInRearm /\\ c.saw # s[2])", "")),
     Bug("ids-from-the-journal", "after a crash the ids go on after the last one in the journal", ("live-ids",),
-        ("Journal.tla", "IF ClockIds /\\ deaths * 10 > MaxId(Sent(v)) THEN deaths * 10 ELSE", "IF FALSE THEN 0 ELSE"),
-        cpp=((EJ, "return last_in_journal > by_clock ? last_in_journal : by_clock;", "return last_in_journal + 0 * by_clock;"),)),
+        ("Journal.tla", "IF ClockIds /\\ deaths * 10 > MaxId(Sent(v)) THEN deaths * 10 ELSE", "IF FALSE THEN 0 ELSE")),
 ]
 
 # Edits that change nothing that matters. A check that complains about one of these raises a false alarm.

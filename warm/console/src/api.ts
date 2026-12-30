@@ -8,7 +8,7 @@ export interface Params {
 
 export interface SymbolRow {
   id: number; symbol: string; name: string; venue: string; tick: number; lot: number
-  ts?: string; overlay?: number; operatorOn?: boolean; inSession?: boolean; quoting?: boolean; killed?: boolean; feedOk?: boolean; sessionOver?: boolean
+  ts?: string; overlay?: number; operatorOn?: boolean; inSession?: boolean; quoting?: boolean; killed?: boolean; flattening?: boolean; feedOk?: boolean; sessionOver?: boolean
   working?: number; bid?: number; bidQty?: number; ask?: number; askQty?: number
   ourBid?: number; ourBidQty?: number; ourAsk?: number; ourAskQty?: number
   position?: number; pnl?: number; fees?: number; fair?: number

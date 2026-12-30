@@ -1,5 +1,8 @@
 # What would raise the desk's profit: fees, speed or size?
 
+> **Withdrawn on 30 December 2026.** The dollar results below came from a simulator that gave fills nobody could have had. Corrected, the desk loses
+> money on every recorded day: [FILL_ERROR.md](FILL_ERROR.md). Kept as a record.
+
 **Exploratory.** Every day used here is already spent, so nothing below is out of sample and none of it may change
 `tools/frozen_config.json`. The fills are simulated. "Recent" means the eight days of December 2025 and the three of 2026. The repo's rule
 applies: no interval is trustworthy below 10 days and all are rough below 30 ([STATISTICS.md](STATISTICS.md)).

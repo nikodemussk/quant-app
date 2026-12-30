@@ -12,6 +12,7 @@ final class SymbolView {
     Snapshot snap;
     Params params;
     long lastStoredSecond = -1;
+    long flattenSince;  // System.nanoTime() when the engine began to flatten, 0 = it is not
 
     boolean announced() { return info != null; }
 }

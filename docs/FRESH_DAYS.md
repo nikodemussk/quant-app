@@ -1,5 +1,8 @@
 # Fresh-day test on real Nasdaq data
 
+> **Withdrawn on 30 December 2026.** The dollar results below came from a simulator that gave fills nobody could have had. Corrected, the desk loses
+> money on every recorded day: [FILL_ERROR.md](FILL_ERROR.md). Kept as a record.
+
 ## Plan, written before any of these days was opened
 
 **Question.** Does the frozen round 7 desk (now `tools/round7_config.json`: 45 names, 50 µs, 60 s impact) make money on real days
@@ -98,3 +101,6 @@ Nasdaq's server has this day in the folder of another exchange (PSX), which is w
 **Changed on 30 December 2026, still before the day was opened.** The simulator turned out to give fills nobody could have had
 ([FILL_ERROR.md](FILL_ERROR.md)). The day is scored with the corrected one, same desk. New prediction: **-$2,037**, the corrected mean of the
 eight days of 2019 and January 2020 (-$1,076 to -$3,151). There is no challenger: all twelve lose money too.
+
+**Result: -$1,601.38** on 45 names, one run. Close to the prediction and the 22nd losing day of 22. The simulator used before would have reported
++$3,129.01 for the same day. The total that `fresh_day.py` prints over all fresh days mixes both simulators and means nothing.

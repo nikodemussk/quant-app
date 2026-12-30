@@ -73,7 +73,7 @@ public final class ControlPlane {
         if (isSystem(operator)) throw new IllegalArgumentException("only a person can re-arm the kill switch");
         if (reason == null || reason.isBlank()) throw new IllegalArgumentException("re-arming needs a reason");
         long seq = nextSeq++;
-        return send(operator, "rearm", reason, seq, engine.rearm(seq, killId));
+        return send(operator, "rearm", reason + " (kill " + killId + ")", seq, engine.rearm(seq, killId));
     }
 
     public Command enable(String operator, int symId, String symbol, boolean on) {

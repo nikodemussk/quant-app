@@ -1,5 +1,8 @@
 # Backtest results: Nasdaq TotalView-ITCH sample days
 
+> **Withdrawn on 30 December 2026.** The dollar results below came from a simulator that gave fills nobody could have had. Corrected, the desk loses
+> money on every recorded day: [FILL_ERROR.md](FILL_ERROR.md). Kept as a record.
+
 ## Round 7 (14 Nov 2026): market impact, regulatory fees, and a correction
 
 **Correction to every earlier round.** Rounds 1 to 6 left out two fees every US seller pays: the SEC

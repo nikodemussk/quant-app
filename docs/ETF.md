@@ -81,6 +81,7 @@ leader's return over the last h and the follower's own. Coefficients come from t
 error removed, compared with the same forecast without the leader. Same verdict rule, 28 cells. The reverse direction (follower predicts leader) is
 reported as a comparison.
 
+*(30 December 2026: 1% to 6% of these executions traded at a better price than the touch, see [FILL_ERROR.md](FILL_ERROR.md). The code now leaves them out; the numbers below were not rerun.)*
 **B2, adverse selection.** Every visible Nasdaq execution at the follower's touch stands for a market maker's fill, weighted by shares. Its worth is the 10-second
 markout against the mid plus the desk's rebate ($0.0018 Tape B, $0.0013 Tape C). A quote counts as *would have been pulled* if 200 us before the execution
 the gap pointed against it by at least k ticks. Grid: w 0.1, 1 s; k 0.5, 1. Choice on the early days: the lowest mean daily worth of pulled fills. Rule on the later

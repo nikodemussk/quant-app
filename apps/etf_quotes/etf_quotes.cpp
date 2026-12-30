@@ -37,7 +37,7 @@ struct Recorder {
     void on_event(const MarketEvent& e) {
         if (e.type != MarketEventType::Execute || e.ts.ns < kKeepFrom || e.ts.ns >= kKeepTo) return;
         const BookTop t = book.top();
-        if (e.price != (e.side == Side::Buy ? t.bid : t.ask)) return;
+        if (e.trade_price() != (e.side == Side::Buy ? t.bid : t.ask)) return;
         out.executions.push_back({e.ts.ns, static_cast<std::int32_t>(e.price.v), static_cast<std::int32_t>(e.qty.v), e.side == Side::Buy});
     }
     void on_level_delta(Side s, Price p, Qty d) { book.add(s, p, d); }
