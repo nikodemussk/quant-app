@@ -8,7 +8,7 @@
    order as soon as it is sent, and goes on without the engine. WriteAhead = TRUE is the proposed order of things for
    a live gateway, not in the code: the journal is flushed before the order leaves. *)
 EXTENDS Integers, Sequences, FiniteSets
-CONSTANTS Live, WriteAhead, MaxRecords, MaxDeaths, PowerCuts, Fsync
+CONSTANTS Live, WriteAhead, MaxRecords, MaxDeaths, PowerCuts, Fsync, ClockIds
 VARIABLES file, durable,   \* the journal: records, or "torn" for a half-written one; how much of it is on the disk itself
           buf,             \* records added since the last flush
           st,              \* "run", "dead", "cut" (recovering, tail cut off), "corrupt"
@@ -89,7 +89,8 @@ Read == /\ st = "dead"
         /\ IF Damaged(file) THEN st' = "corrupt" /\ UNCHANGED <<file, durable, pos, lastId, open, buf>>
            ELSE LET v == Valid(file) IN
                 /\ file' = Cut(file) /\ durable' = (IF durable > Len(file') THEN Len(file') ELSE durable)
-                /\ pos' = Fills(v) /\ lastId' = MaxId(Sent(v)) /\ open' = {} /\ st' = "cut"
+                /\ pos' = Fills(v) /\ lastId' = IF ClockIds /\ deaths * 10 > MaxId(Sent(v)) THEN deaths * 10 ELSE MaxId(Sent(v)) \* id_after_crash
+                /\ open' = {} /\ st' = "cut"
                 /\ LET left == Sent(v) \ Gone(v)
                    IN buf' = Cancelled(left, Fills(v))
         /\ UNCHANGED <<gw, venue, used, reports, told, reused, orphan, deaths>>
@@ -104,7 +105,7 @@ Fair == Spec /\ WF_vars(Read) /\ WF_vars(Resume)
 \* What the outside world was told is never taken back by a crash.
 ToldIsKept == st = "corrupt" \/ told <= Fills(Valid(file))
 \* The journal and the engine's memory are the same books.
-JournalIsMemory == st = "run" => /\ pos = Fills(Valid(file) \o buf) /\ lastId = MaxId(Sent(Valid(file) \o buf))
+JournalIsMemory == st = "run" => /\ pos = Fills(Valid(file) \o buf) /\ (lastId = MaxId(Sent(Valid(file) \o buf)) \/ (ClockIds /\ lastId > MaxId(Sent(Valid(file) \o buf))))
                                  /\ open = Sent(Valid(file) \o buf) \ Gone(Valid(file) \o buf)
 \* A death never leaves a journal that the next start refuses.
 NeverCorrupt == st # "corrupt"

@@ -53,7 +53,7 @@ int main(int argc, char** argv) {
         ipc::Event e{34'200'000'000'002, 3, 8, 7, 0, 77, 1'550'000, 100};
         ipc::Params p{};
         p.ts = 5; p.cmd_seq = 42; p.sym_id = 3; p.p = sample_block();
-        ipc::Heartbeat hb{34'200'000'000'003, 9, 60.0, 0.25, 123'456, 1, 0};
+        ipc::Heartbeat hb{34'200'000'000'003, 9, 60.0, 0.25, 123'456, 1, 0, 1'800'000'000'123};
         ipc::CommandAck ack{42, 6, 0, 0, {}};
         std::strcpy(ack.reason, "quote size above the max order size");
         // Enough records to wrap the 64 KB ring once, so the padding path is exercised too.
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
                     break;
                 }
                 case ipc::MsgType::CmdKill: { ipc::CmdSimple c; std::memcpy(&c, p, sizeof c); if (c.cmd_seq != 2) ++bad; break; }
-                case ipc::MsgType::CmdRearm: { ipc::CmdSimple c; std::memcpy(&c, p, sizeof c); if (c.cmd_seq != 3) ++bad; break; }
+                case ipc::MsgType::CmdRearm: { ipc::CmdRearm c; std::memcpy(&c, p, sizeof c); if (c.cmd_seq != 3 || c.kill_id != 1'800'000'000'123) ++bad; break; }
                 case ipc::MsgType::CmdSetParams: {
                     ipc::CmdSetParams c; std::memcpy(&c, p, std::min(n, sizeof c));
                     const ipc::ParamsBlock want = sample_block();

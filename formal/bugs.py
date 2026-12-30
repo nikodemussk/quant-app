@@ -57,7 +57,7 @@ BUGS = [
         ("Journal.tla", "Cut(f) == Valid(f)", "Cut(f) == f"), None,
         ((EJ, "cut(r.valid_bytes); seq_", "cut(r.valid_bytes + r.torn_bytes); seq_"),)),
     Bug("journal-forgets-last-id", "a restart starts again at order id 1", ("journal",),
-        ("Journal.tla", "lastId' = MaxId(Sent(v))", "lastId' = 0"), None, ((EJ, "                last_id = r.id;\n", ""),)),
+        ("Journal.tla", "IF ClockIds /\\ deaths * 10 > MaxId(Sent(v)) THEN deaths * 10 ELSE", "IF TRUE THEN 0 ELSE"), None, ((EJ, "                last_id = r.id;\n", ""),)),
     Bug("journal-tells-first", "telemetry reports a fill before the journal has it", ("journal",),
         ("Journal.tla", 'Tell == /\\ st = "run" /\\ buf = <<>> /\\', 'Tell == /\\ st = "run" /\\')),
     Bug("journal-loses-open-orders", "a restart does not close the old engine's orders in the journal", ("journal",),
@@ -142,6 +142,23 @@ BUGS += [
         cpp=((RISK, " && !works_down(position.v, worst)", ""),)),
     Bug("limit-lets-it-flip", "too large on the other side counts as smaller", (),
         cpp=((RISK, "before > 0 ? after > 0 && after < before : after < 0 && after > before", "std::llabs(after) < std::llabs(before)"),)),
+]
+
+# Flatten, the re-arm and the order ids after a crash.
+BUGS += [
+    Bug("flatten-does-not-wait", "the flatten leaves while our quotes can still trade", ("orders-flatten",),
+        ("OrderFlow.tla", "/\\ Waiting /\\ AllBack /\\", "/\\ Waiting /\\"),
+        cpp=((MM, "if (!o->free()) return false;\n        flattening_ = false;", "if (o == &flat_ && !o->free()) return false;\n        flattening_ = false;"),)),
+    Bug("flatten-quotes-on", "quotes go out while a flatten waits", (),
+        cpp=((MM, "!enabled_ || !feed_ok_ || flattening_", "!enabled_ || !feed_ok_"),)),
+    Bug("flatten-stuck", "nobody looks again when a cancel is confirmed", ("orders-flatten-goes-out",),
+        ("OrderFlow.tla", "\\/ FlattenSend \\/ Report", "\\/ Report"),
+        cpp=((MM, "        if (flattening_) [[unlikely]] (void)flatten_when_clear(r.ts);\n", ""),)),
+    Bug("rearm-ignores-the-kill", "a re-arm clears a kill its giver has not seen", ("watchdog",),
+        ("Watchdog.tla", " \\/ (EpochInRearm /\\ c.saw # s[2])", "")),
+    Bug("ids-from-the-journal", "after a crash the ids go on after the last one in the journal", ("live-ids",),
+        ("Journal.tla", "IF ClockIds /\\ deaths * 10 > MaxId(Sent(v)) THEN deaths * 10 ELSE", "IF FALSE THEN 0 ELSE"),
+        cpp=((EJ, "return last_in_journal > by_clock ? last_in_journal : by_clock;", "return last_in_journal + 0 * by_clock;"),)),
 ]
 
 # Edits that change nothing that matters. A check that complains about one of these raises a false alarm.

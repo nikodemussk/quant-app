@@ -25,7 +25,7 @@ export interface Command { seq: number; operator: string; action: string; detail
 
 export interface State {
   version: number
-  engine: { connected: boolean; clock?: string; speed?: number; progress?: number; messages?: number; done?: boolean; killed: boolean; telemetryRecords: number }
+  engine: { connected: boolean; clock?: string; speed?: number; progress?: number; messages?: number; done?: boolean; killId?: number; killed: boolean; telemetryRecords: number }
   symbols: SymbolRow[]
   risk: {
     status: { grossUsd: number; netUsd: number; pnlUsd: number; peakPnlUsd: number; drawdownUsd: number; rejectsPerMinute: number; breach: string | null }

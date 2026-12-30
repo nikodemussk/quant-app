@@ -143,8 +143,9 @@ function Console({ user, refresh, signOut }: { user: User; refresh: () => void; 
         <div className="stop">
           {killed && (
             <button className="rearm" disabled={!user.canTrade} title={user.canTrade ? '' : 'A viewer cannot re-arm'} onClick={() => {
+              const killId = state?.engine.killId  // the kill on the screen now, not a later one
               const reason = prompt('Re-arm the kill switch. What did you check, and why is it safe?')
-              if (reason?.trim()) act('/api/rearm', { reason }, 'Kill switch re-armed')
+              if (reason?.trim()) act('/api/rearm', { reason, killId }, 'Re-arm sent. Refused if there was another kill meanwhile: see Log')
             }}>Re-arm</button>
           )}
           <button className="kill" onClick={() => act('/api/kill', { reason: 'operator kill from console' }, 'Kill switch tripped')}>KILL</button>

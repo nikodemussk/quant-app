@@ -40,12 +40,14 @@ enum class RiskVerdict : std::uint8_t {
 
 class KillSwitch {
 public:
-    void trip() noexcept { tripped_.store(true, std::memory_order_release); }
+    void trip() noexcept { ++trips_; tripped_.store(true, std::memory_order_release); }
     void rearm() noexcept { tripped_.store(false, std::memory_order_release); }
     [[nodiscard]] bool tripped() const noexcept { return tripped_.load(std::memory_order_relaxed); }
+    [[nodiscard]] std::uint32_t trips() const noexcept { return trips_; }  // also those while it was tripped already
 
 private:
     std::atomic<bool> tripped_{false};
+    std::uint32_t trips_{0};  // trading thread only
 };
 
 // Token bucket refilled from the event clock, so it is deterministic in replay.

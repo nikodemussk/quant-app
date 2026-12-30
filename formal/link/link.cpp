@@ -218,7 +218,7 @@ struct Audit {
     std::map<std::uint64_t, Resting> sent, rest;
     std::map<std::uint64_t, bool> crossing;  // immediate-or-cancel: a flatten
     std::int64_t pos{0}, worst{0};
-    long fills{0}, over{0}, self_trades{0}, breaches{0}, orders{0};
+    long fills{0}, over{0}, self_trades{0}, breaches{0}, orders{0}, flips{0};  // flips: a flatten that went through zero
 
     void meets(const Resting& o, std::uint64_t id) {
         for (const auto& [k, r] : rest) if (k != id && r.buy != o.buy && (o.buy ? o.px >= r.px : o.px <= r.px)) { ++self_trades; return; }
@@ -233,6 +233,7 @@ struct Audit {
                 break;
             case JournalKind::Cancelled: case JournalKind::Rejected: rest.erase(id); break;
             case JournalKind::Fill:
+                if (crossing[id] && pos * (pos + sign(e.side) * e.qty.v) < 0) ++flips;
                 pos += sign(e.side) * e.qty.v;
                 ++fills;
                 worst = std::max<std::int64_t>(worst, std::llabs(pos));
@@ -319,18 +320,6 @@ int findings(bool fixed) {
         std::printf("%d of 3 still happen with count_in_flight\n", shown);
         return shown == 0 ? 0 : 1;
     }
-    {   // OrderFlow FlattenNeverFlips: the ask fills while its cancel is on the way, and the flatten sells it again.
-        Rig r(Rig::config(2000, 200));
-        r.level(Side::Buy, 100'000, 1000); r.level(Side::Sell, 100'100, 1000);
-        r.book(us(1'000)); r.run(us(1'200));
-        r.trade(Side::Buy, 99'900, 200, us(1'300)); r.run(us(1'400));  // long 200, the ask rests
-        const auto before = r.mm.position().shares().v;
-        r.mm.enable(false, us(1'500)); (void)r.mm.flatten(us(1'500));  // what the console's Flatten does
-        r.trade(Side::Sell, 100'200, 200, us(1'510));
-        r.run(us(2'000));
-        const auto after = r.mm.position().shares().v;
-        finding("flatten turns a long position short", before > 0 && after < 0, "position " + std::to_string(before) + " before, " + std::to_string(after) + " after");
-    }
     {   // OrderFlow NoBreach with VenueMayCancel: an unsolicited cancel while a replace is on its way.
         Rig r(Rig::config(2000, 200));
         r.level(Side::Buy, 100'000, 1000); r.level(Side::Sell, 100'300, 1000);
@@ -340,20 +329,6 @@ int findings(bool fixed) {
         r.mm.on(ExecutionReport{us(1'301), r.mm.bid().id, ExecType::Cancelled, Side::Buy, Price{100'000}, Qty{200}, Qty{0}, false});
         finding("venue cancel during a replace trips the kill switch", r.mm.killed(), "fails safe; the OUCH and FIX gateways translate it to Rejected");
     }
-    {   // Journal IdsAreUnique with Live: death between sending and flushing. The next engine starts at the same id.
-        const auto path = std::filesystem::temp_directory_path() / ("formal_link_" + std::to_string(std::random_device{}()) + ".journal");
-        const ejournal::OrderRec o{1, 100'000, 200, 0, 0, 1, static_cast<std::uint8_t>(JournalKind::OrderSent), 0, 0, {}};
-        {
-            ejournal::Writer w(path.string());
-            w.start_new(1, "day");
-            w.add(ejournal::RecType::Order, 0, o);  // the order has gone to the gateway; the process dies before flush()
-        }
-        const auto rec = ejournal::recover(path.string());
-        const auto it = rec.symbols.find(0);
-        const std::uint64_t next = (it == rec.symbols.end() ? 0 : it->second.last_id) + 1;
-        std::filesystem::remove(path);
-        finding("order id used twice after a crash (live venue only, not built)", next == 1, "order 1 was sent, the next engine sends order " + std::to_string(next));
-    }
     std::printf("%d counterexamples confirmed on the C++ code, %d not seen\n", shown, missing);
     return missing == 0 ? 0 : 1;
 }
@@ -362,6 +337,7 @@ int findings(bool fixed) {
 // hold here too; the ones it refutes are counted.
 int random_runs(int runs, unsigned seed, bool fixed) {
     Rig::fixed = fixed;
+    long pressed = 0, waiting = 0, flips = 0;
     long lowered = 0, stale = 0, beyond = 0, stuck = 0;
     long orders = 0, fills = 0, breaches = 0, disagree = 0, left = 0, over = 0, self = 0, quiet = 0;
     for (int n = 0; n < runs; ++n) {
@@ -373,6 +349,8 @@ int random_runs(int runs, unsigned seed, bool fixed) {
         Rig r(c);
         std::mt19937 change(seed + 77'000u + static_cast<unsigned>(n));  // with the fix, every other session changes its limit
         const bool changes = fixed && n % 2 == 1;
+        std::mt19937 press(seed + 99'000u + static_cast<unsigned>(n));
+        const bool flattens = n % 4 == 2;  // and every fourth presses Flatten now and then, whatever is in flight
         std::int64_t bid = 100'000, spread = 100, t = 1'000;
         auto quote = [&](std::int64_t q) { for (int i = 0; i < 4; ++i) { r.level(Side::Buy, bid - 100 * i, q); r.level(Side::Sell, bid + spread + 100 * i, q); } };
         quote(1000);
@@ -408,6 +386,15 @@ int random_runs(int runs, unsigned seed, bool fixed) {
                 if ((r.mm.killed() || !r.mm.enabled() || r.mm.caution() == 2) && r.venue.resting() != 0) ++left;
             }
             r.mm.on_book_changed(us(t));
+            if (flattens && press() % 50 == 0) {
+                r.mm.enable(false, us(t));
+                (void)r.mm.flatten(us(t));
+                ++pressed;
+                if (press() % 2 == 0) {
+                    for (int i = 0; i < 3; ++i) { t += 400; r.run(us(t)); }
+                    if (r.mm.flattening() || r.venue.resting() != 0) ++waiting;
+                }
+            }
             if (changes && change() % 40 == 0) {  // the risk limit alone, as the console can
                 auto lim = r.mm.config().risk;
                 const Qty old = lim.max_position;
@@ -439,13 +426,14 @@ int random_runs(int runs, unsigned seed, bool fixed) {
             if (std::llabs(r.mm.position().shares().v) > cap) ++stuck;
         }
         const auto a = r.audit();
-        orders += a.orders; fills += a.fills; breaches += a.breaches; over += changes ? 0 : a.over; self += a.self_trades;
+        orders += a.orders; fills += a.fills; breaches += a.breaches; flips += a.flips; over += changes ? 0 : a.over; self += a.self_trades;
     }
     std::printf("%d random sessions, %ld orders, %ld fills, %ld quiet moments compared\n", runs, orders, fills, quiet);
     std::printf("must be zero: illegal transitions %ld, disagreements with the venue %ld, orders left after a stop %ld\n", breaches, disagree, left);
     std::printf(fixed ? "must be zero: fills beyond the position limit %ld, meetings with our own order %ld\n" : "known gaps:   fills beyond the position limit %ld, meetings with our own order %ld\n", over, self);
+    std::printf("must be zero: of %ld flattens, through zero %ld, still waiting when all had arrived %ld\n", pressed, flips, waiting);
     if (fixed) std::printf("must be zero: of %ld lowered limits, sides still resting beyond them %ld; of %ld positions left beyond the limit, not worked down %ld\n", lowered, stale, beyond, stuck);
-    return breaches + disagree + left == 0 && (!fixed || (over + self + stale + stuck == 0 && lowered > 0 && beyond > 0)) && orders > 0 && fills > 0 && quiet > 0 ? 0 : 1;
+    return breaches + disagree + left + flips + waiting == 0 && pressed > 0 && (!fixed || (over + self + stale + stuck == 0 && lowered > 0 && beyond > 0)) && orders > 0 && fills > 0 && quiet > 0 ? 0 : 1;
 }
 
 std::vector<JournalEvent> day(const std::string& file, std::int64_t& limit, bool fixed = false) {

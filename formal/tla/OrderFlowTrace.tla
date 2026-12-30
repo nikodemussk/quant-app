@@ -24,7 +24,7 @@ Mine(l) == {s \in Slots : ord[s].id = l.id}
 
 Engine ==
   /\ More /\ i' = i + 1 /\ heard' = heard
-  /\ CASE Line.k = "OrderSent" /\ Line.ioc  -> Flatten /\ Line.q = Abs(pos) /\ Line.side * pos < 0 /\ Line.id = sent'
+  /\ CASE Line.k = "OrderSent" /\ Line.ioc  -> FlattenSend /\ sent' = sent + 1 /\ Line.q = Abs(pos) /\ Line.side * pos < 0 /\ Line.id = sent'
        [] Line.k = "OrderSent" /\ ~Line.ioc -> SendNew(Slot(Line), Line.px, Line.q) /\ Line.id = sent'
        [] Line.k = "ReplaceSent"            -> \E s \in Mine(Line) : SendReplace(s, Line.px, Line.q)
        [] Line.k = "CancelSent"             -> \E s \in Mine(Line) : CancelOne(s)
@@ -35,7 +35,7 @@ Venue == NeedsVenue /\ ~TooLate /\ (VenueRequest \/ (Line.k = "Fill" /\ VenueFil
 \* A cancel or replace that finds its order already gone leaves no line: the market maker drops the answer.
 WorkOff == TooLate /\ VenueRequest /\ UNCHANGED <<i, heard>>
 \* Quoting is switched off at the end of the session: every working quote is cancelled first, which the journal shows.
-SwitchOff == Line.k = "OrderSent" /\ Line.ioc /\ enabled /\ Disable /\ UNCHANGED <<i, heard>>
+SwitchOff == More /\ Line.k = "OrderSent" /\ Line.ioc /\ Flatten /\ UNCHANGED <<i, heard>>
 \* A late report for a finished order is dropped without a line.
 Dropped == rep # <<>> /\ (LET S == {s \in Slots : ord[s].id = Head(rep).id} 
                          IN IF S = {} THEN TRUE ELSE Terminal(ord[CHOOSE s \in S : TRUE].st) /\ Head(rep).k # "Fill")

@@ -36,6 +36,7 @@ final class ConsoleView {
             m.put("progress", beat.progress());
             m.put("messages", beat.messages());
             m.put("done", beat.done());
+            m.put("killId", beat.killId());
         }
         m.put("killed", killed);
         m.put("telemetryRecords", telemetryRecords);

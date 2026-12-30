@@ -222,7 +222,11 @@ def state(pred, timeout=20):
 
 
 def rearm():
-    return until(lambda: api("/api/rearm", {"reason": "fault injection"}).get("ok"), 10, 0.1)
+    def go():  # look at the kill, re-arm that one, and see it happen: a kill in between refuses it
+        kill = api("/api/state").get("engine", {}).get("killId", 0)
+        return (api("/api/rearm", {"reason": "fault injection", "killId": kill}).get("ok")
+                and until(lambda: not api("/api/state").get("engine", {}).get("killed", True), 1, 0.05))
+    return until(go, 10, 0.1)
 
 
 working = lambda s: sum(x.get("working", 0) for x in s["symbols"])

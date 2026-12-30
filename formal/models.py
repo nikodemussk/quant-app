@@ -27,22 +27,24 @@ def orders(quotes='{"bid", "ask"}', prices="{1, 2}", sizes="{1}", sent=3, strict
             f"WithFlatten = {flatten} CountInFlight = {fix} VenueMayCancel = {venue}")
 
 
-def journal(live="FALSE", ahead="FALSE", records=6, deaths=2, power="FALSE", fsync="FALSE") -> str:
-    return (f"Live = {live} WriteAhead = {ahead} MaxRecords = {records} MaxDeaths = {deaths} PowerCuts = {power} Fsync = {fsync}")
+def journal(live="FALSE", ahead="FALSE", records=6, deaths=2, power="FALSE", fsync="FALSE", clock="TRUE") -> str:
+    return (f"Live = {live} WriteAhead = {ahead} MaxRecords = {records} MaxDeaths = {deaths} PowerCuts = {power} Fsync = {fsync} ClockIds = {clock}")
 
 
 LIFE = ("NoBreach", "Agree", "StopLeavesNothing")
 BOOKS = ("ToldIsKept", "JournalIsMemory", "NeverCorrupt", "IdsAreUnique", "NoOrphans")
 SHM = ("NoTornRead", "NothingUnreadIsOverwritten", "Bounded", "NoLoss", "ExactlyOnce")
 LADDER = '{"bid", "bid2", "ask"}'
-WATCH = "Timeout = 1 MaxTime = 6 MaxCmds = 1 MaxEpoch = 3 EpochInRearm = "
+WATCH = "Timeout = 1 MaxTime = 6 MaxCmds = 1 MaxEpoch = 3 EpochInRearm = TRUE"
 
 CLAIMS = [
     # ---- the code as it is
     Claim("orders-prices", "OrderFlow", orders(), LIFE),
     Claim("orders-sizes", "OrderFlow", orders(prices="{1}", sizes="{1, 2}"), LIFE),
     Claim("orders-both", "OrderFlow", orders(sizes="{1, 2}", sent=2), LIFE),
-    Claim("orders-flatten", "OrderFlow", orders(flatten="TRUE"), LIFE),
+    Claim("orders-flatten", "OrderFlow", orders(flatten="TRUE"), LIFE + ("FlattenNeverFlips",)),
+    Claim("orders-flatten-sizes", "OrderFlow", orders(quotes=LADDER, prices="{1}", sizes="{2}", sent=2, flatten="TRUE"), LIFE + ("FlattenNeverFlips",)),
+    Claim("orders-flatten-goes-out", "OrderFlow", orders(prices="{1}", sent=2, flatten="TRUE"), ("FlattenGoesOut",), temporal=True),
     Claim("orders-ladder", "OrderFlow", orders(quotes=LADDER, prices="{1}"), LIFE),
     Claim("orders-kill-drains", "OrderFlow", orders(prices="{1}", sent=2), ("KilledDrains",), temporal=True),
     Claim("spsc-2", "SpscRing", "Cap = 2 W = 8 Items = 6 StoreBuffer = FALSE", ("NoRace", "Fifo", "Bounded")),
@@ -53,26 +55,23 @@ CLAIMS = [
     Claim("journal", "Journal", journal(deaths=3), BOOKS),
     Claim("journal-power-fsync", "Journal", journal(deaths=3, power="TRUE", fsync="TRUE"), BOOKS),
     Claim("journal-comes-back", "Journal", journal(records=4), ("AlwaysBack",), temporal=True),
-    Claim("watchdog", "Watchdog", WATCH + "FALSE", ("NoWarmNoQuotes", "LostMeansKilled")),
+    Claim("watchdog", "Watchdog", WATCH, ("NoWarmNoQuotes", "LostMeansKilled", "RearmIsInformed")),
+    Claim("live-ids", "Journal", journal(live="TRUE", records=2), ("IdsAreUnique",)),
     # ---- known gaps: these must stay refuted until the code changes. The limit and self-trade gaps are the default, count_in_flight off
     Claim("gap-limit-replace", "OrderFlow", orders(sizes="{1, 2}"), ("PositionLimit",), GAP, note="a fill crosses a replace"),
     Claim("gap-limit-ladder", "OrderFlow", orders(quotes=LADDER, prices="{1}", sizes="{2}"), ("PositionLimit",), GAP, note="the second order ignores the first, still in flight"),
     Claim("gap-self-trade", "OrderFlow", orders(), ("NoSelfTrades",), GAP, note="the check ignores orders in flight"),
-    Claim("gap-flatten-flips", "OrderFlow", orders(sent=4, flatten="TRUE"), ("FlattenNeverFlips",), GAP, note="a quote fills while its cancel is on the way"),
     Claim("gap-venue-cancel", "OrderFlow", orders(venue="TRUE"), ("NoBreach",), GAP, note="trips the kill switch: fails safe"),
     Claim("gap-not-strict", "OrderFlow", orders(strict="FALSE"), ("StopLeavesNothing",), GAP, note="documented; the engine runs strict"),
     Claim("gap-power", "Journal", journal(power="TRUE"), ("ToldIsKept",), GAP, note="documented; --journal-fsync 1"),
-    Claim("gap-live-ids", "Journal", journal(live="TRUE"), ("IdsAreUnique",), GAP, note="a live venue is not built"),
     Claim("gap-live-orphans", "Journal", journal(live="TRUE", ahead="TRUE"), ("NoOrphans",), GAP, note="documented; needs a check against the venue"),
-    Claim("gap-blind-rearm", "Watchdog", WATCH + "FALSE", ("RearmIsInformed",), GAP, note="a re-arm given before the kill clears it"),
-    # ---- fixes: the last two are proposals, the others are in the code (count_in_flight is off by default)
+    # ---- fixes: the last one is a proposal, the others are in the code (count_in_flight is off by default)
     Claim("fix-count-in-flight", "OrderFlow", orders(sizes="{1, 2}", fix="TRUE"), LIFE + ("PositionLimit", "NoSelfTrades")),
     Claim("fix-count-in-flight-ladder", "OrderFlow", orders(quotes=LADDER, prices="{1, 2}", fix="TRUE", sent=2), LIFE + ("PositionLimit", "NoSelfTrades")),
     Claim("fix-count-in-flight-buys", "OrderFlow", orders(quotes='{"bid", "bid2"}', sizes="{2}", limit=4, fix="TRUE"), LIFE + ("PositionLimit",)),
     Claim("limit-lowered", "OrderFlow", orders(sizes="{1, 3}", sent=2, limit=3, lower=1, fix="TRUE"), LIFE + ("RestWithinLimit", "CanReduce")),
     Claim("limit-lowered-ladder", "OrderFlow", orders(quotes=LADDER, prices="{1}", limit=2, lower=1, fix="TRUE"), LIFE + ("RestWithinLimit", "CanReduce")),
     Claim("fix-write-ahead", "Journal", journal(live="TRUE", ahead="TRUE", records=5), BOOKS[:4]),
-    Claim("fix-epoch-in-rearm", "Watchdog", WATCH + "TRUE", ("NoWarmNoQuotes", "LostMeansKilled", "RearmIsInformed")),
 ]
 
 # The same with larger bounds, for `check.py --deep`: minutes, not seconds.
@@ -85,7 +84,7 @@ DEEP = [
     Claim("deep-spsc-8", "SpscRing", "Cap = 8 W = 16 Items = 20 StoreBuffer = FALSE", ("NoRace", "Fifo", "Bounded")),
     Claim("deep-shm", "ShmRing", "Cap = 8 Lens = {1, 2, 3, 5} Items = 6 Crashes = 2", SHM),
     Claim("deep-journal", "Journal", journal(records=8, deaths=3), BOOKS),
-    Claim("deep-watchdog", "Watchdog", "Timeout = 2 MaxTime = 7 MaxCmds = 2 MaxEpoch = 3 EpochInRearm = FALSE", ("NoWarmNoQuotes", "LostMeansKilled")),
+    Claim("deep-watchdog", "Watchdog", "Timeout = 2 MaxTime = 7 MaxCmds = 2 MaxEpoch = 3 EpochInRearm = TRUE", ("NoWarmNoQuotes", "LostMeansKilled", "RearmIsInformed")),
 ]
 
 TRACE = ('SPECIFICATION TraceSpec\nCONSTANTS Quotes = {"bid", "ask"} Prices = {} Sizes = {} MaxPos = 2000 LowerTo = 0 MaxSent = 1000000 StrictPull = FALSE '

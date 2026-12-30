@@ -94,6 +94,10 @@ TEST(LimitLowered, PullsWhatCouldPassItAtOnce) {
         EXPECT_EQ(count(r, JournalKind::CancelSent), 2u);  // no book update was needed
         r.run(us(2'000));
         EXPECT_EQ(r.venue.resting(), 0u);
+        r.mm.on_book_changed(us(2'000));
+        r.run(us(3'000));
+        EXPECT_EQ(r.mm.bid().leaves.v, 200);  // quoting goes on, in the size that fits
+        EXPECT_EQ(r.mm.ask().leaves.v, 200);
         EXPECT_FALSE(r.mm.killed());
     }
 }
@@ -279,9 +283,75 @@ TEST(ScheduledFlatten, OperatorFlattenWorksWhileKilled) {
     Rig r;
     ASSERT_EQ(r.buy(us(1'000)), 200);
     r.mm.trip_kill_switch(us(2'000));
-    EXPECT_TRUE(r.mm.flatten(us(2'100)));
+    EXPECT_FALSE(r.mm.flatten(us(2'100)));  // first the ask has to come back
+    r.run(us(2'500));
     r.run(us(3'000));
     EXPECT_EQ(r.mm.position().shares().v, 0);
+}
+
+TEST(Flatten, WaitsForOurQuotesAndNeverSellsTwice) {
+    for (const bool strict : {false, true}) for (const int filled : {0, 100, 200}) for (const bool in_flight : {false, true}) {
+        auto c = Rig::config();
+        c.strict_pull = strict;
+        Rig r(c);
+        ASSERT_EQ(r.buy(us(1'000)), 200);
+        r.run(us(2'000));
+        ASSERT_TRUE(r.mm.ask().working());
+        if (in_flight) { r.level(Side::Sell, kAsk, 0); r.level(Side::Sell, kAsk + 200, 1000); r.mm.on_book_changed(us(2'095)); }
+        const auto orders = count(r, JournalKind::OrderSent);
+        r.mm.enable(false, us(2'100));
+        EXPECT_FALSE(r.mm.flatten(us(2'100)));
+        EXPECT_TRUE(r.mm.flattening());
+        r.mm.on_book_changed(us(2'101));
+        EXPECT_EQ(count(r, JournalKind::OrderSent), orders);
+        r.venue.advance_to(us(2'110));  // the ask trades while its cancel is on the way
+        if (filled > 0) r.venue.on_event({us(2'110), MarketEventType::Execute, Side::Sell, Price{kAsk + 900}, Qty{filled}, 999});
+        r.run(us(2'500));
+        r.run(us(3'000));
+        EXPECT_EQ(r.mm.position().shares().v, 0) << strict << filled << in_flight;
+        EXPECT_EQ(r.venue.resting(), 0u);
+        EXPECT_FALSE(r.mm.flattening());
+        EXPECT_EQ(count(r, JournalKind::OrderSent), orders + (filled < 200));
+    }
+}
+
+TEST(Flatten, IsTakenBackByEnableAndByKill) {
+    for (const bool kill : {false, true}) {
+        Rig r;
+        ASSERT_EQ(r.buy(us(1'000)), 200);
+        r.mm.enable(false, us(2'000));
+        EXPECT_FALSE(r.mm.flatten(us(2'000)));
+        if (kill) r.mm.trip_kill_switch(us(2'010)); else r.mm.enable(true, us(2'010));
+        r.run(us(2'500));
+        r.run(us(3'000));
+        EXPECT_EQ(r.mm.position().shares().v, 200);
+        EXPECT_FALSE(r.mm.flattening());
+    }
+}
+
+TEST(Flatten, TheLossLimitDoesNotTakeItBack) {
+    auto c = Rig::config();
+    c.max_loss_usd = 0.0001;
+    c.fees.maker_fee_e4 = 100;
+    Rig r(c);
+    r.mm.on_book_changed(us(1'000));
+    r.run(us(1'100));
+    r.mm.enable(false, us(1'200));
+    EXPECT_FALSE(r.mm.flatten(us(1'200)));  // both quotes rest, no position yet
+    r.venue.on_event({us(1'210), MarketEventType::Execute, Side::Buy, Price{kBid - 100}, Qty{100}, 999});
+    r.run(us(1'600));
+    r.run(us(2'000));
+    EXPECT_TRUE(r.mm.killed());
+    EXPECT_EQ(r.mm.position().shares().v, 0);
+}
+
+TEST(KillSwitch, CountsEveryKillAlsoWhileKilled) {
+    Rig r;
+    EXPECT_EQ(r.mm.kills(), 0u);
+    r.mm.trip_kill_switch(us(1'000));
+    r.mm.trip_kill_switch(us(1'001));
+    r.mm.rearm_kill_switch(us(1'002));
+    EXPECT_EQ(r.mm.kills(), 2u);
 }
 
 TEST(NameSelector, HysteresisCoolOffAndMarkouts) {
@@ -441,7 +511,8 @@ TEST(Auction, CapFeeAndFallback) {
     const double fees = r.mm.position().fees_usd();
     EXPECT_TRUE(r.mm.send_on_close(150, us(2'000)));
     EXPECT_EQ(r.mm.closing_shares(), -100);  // whole lots only
-    EXPECT_TRUE(r.mm.flatten(us(3'000)));    // sells what was not committed
+    EXPECT_FALSE(r.mm.flatten(us(3'000)));   // sells what was not committed, once the quotes are back
+    r.run(us(3'500));
     r.run(us(4'000));
     EXPECT_EQ(r.mm.position().shares().v, 100);
     r.run(us(5'000));
@@ -549,10 +620,10 @@ TEST(QuoteRestrictions, SizeFollowsTheRealPosition) {
     p.quote_qty = Qty{200};
     p.max_position = Qty{1000};
     QuoteIntent q = both_sides(200);
-    restrict_quote::size_to_position(q, 850, p, kLot);
+    restrict_quote::size_to_position(q, 850, p.quote_qty, p.max_position, kLot);
     EXPECT_EQ(q.bid.qty.v, 100);
     EXPECT_EQ(q.ask.qty.v, 200);
-    restrict_quote::size_to_position(q, 1000, p, kLot);
+    restrict_quote::size_to_position(q, 1000, p.quote_qty, p.max_position, kLot);
     EXPECT_FALSE(q.bid.active());
 }
 

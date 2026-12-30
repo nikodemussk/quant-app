@@ -165,7 +165,7 @@ private:
     void heartbeat(std::int64_t wall, bool done) {
         const double progress = done ? 1.0 : std::min(1.0, static_cast<double>(processed_) / std::max(1.0, expected_messages_));
         (void)tel_.send(ipc::MsgType::Heartbeat, ipc::Heartbeat{now_, wall, speed_, progress, static_cast<std::int64_t>(processed_),
-                        syms_.front().rs->market_maker().killed() ? 1u : 0u, done ? 1u : 0u});
+                        any_killed() ? 1u : 0u, done ? 1u : 0u, kill_id()});
         journal_.progress(now_, processed_);
         last_heartbeat_ = wall;
     }
@@ -196,6 +196,15 @@ private:
     }
 
     [[nodiscard]] std::int64_t round_trip() const noexcept { return opt_.trading.venue.order_latency_ns + opt_.trading.venue.report_latency_ns; }
+
+    [[nodiscard]] bool any_killed() const { return std::ranges::any_of(syms_, [](const TradedSymbol& s) { return s.rs->market_maker().killed(); }); }
+
+    // Counts every kill of any symbol, from the start time in ms, so that an engine never repeats an id of the one before it.
+    [[nodiscard]] std::uint64_t kill_id() const {
+        std::uint64_t id = first_kill_id_;
+        for (const auto& s : syms_) id += s.rs->market_maker().kills();
+        return id;
+    }
 
     void explain_kill() {
         if (kill_cause_ < ipc::kKillWarmLost) return;
@@ -240,7 +249,7 @@ private:
         switch (type) {
             case ipc::MsgType::CmdEnable: return with<ipc::CmdEnable>(p, n, [&](const auto& c) { return enable(c); });
             case ipc::MsgType::CmdKill: return with<ipc::CmdSimple>(p, n, [&](const auto&) { return kill(); });
-            case ipc::MsgType::CmdRearm: return with<ipc::CmdSimple>(p, n, [&](const auto&) { return rearm(); });
+            case ipc::MsgType::CmdRearm: return with<ipc::CmdRearm>(p, n, [&](const auto& c) { return rearm(c); });
             case ipc::MsgType::CmdSetParams: return with<ipc::CmdSetParams>(p, n, [&](const auto& c) { return set_params(c); });
             case ipc::MsgType::CmdFlatten: return with<ipc::CmdFlatten>(p, n, [&](const auto& c) { return flatten(c); });
             case ipc::MsgType::CmdSetOverlay: return with<ipc::CmdSetOverlay>(p, n, [&](const auto& c) { return set_overlay(c); });
@@ -282,8 +291,9 @@ private:
         return nullptr;
     }
 
-    const char* rearm() {
+    const char* rearm(const ipc::CmdRearm& c) {
         if (opt_.need_warm && watchdog_.state() != WarmWatchdog::State::Up) return "the warm path is not alive";
+        if (c.kill_id != kill_id()) return "killed again since: look, then re-arm";
         kill_cause_ = 0;
         for (auto& s : syms_) s.rs->market_maker().rearm_kill_switch(Timestamp{now_});
         return nullptr;
@@ -300,7 +310,13 @@ private:
     }
 
     const char* flatten(const ipc::CmdFlatten& c) {
-        for_symbol(c.sym_id, [&](TradedSymbol& s) { set_operator(s, false); (void)s.rs->market_maker().flatten(Timestamp{now_}); });
+        for_symbol(c.sym_id, [&](TradedSymbol& s) {
+            set_operator(s, false);
+            (void)s.rs->market_maker().flatten(Timestamp{now_});
+            // Our quotes come back in the first round trip, the position goes in the second.
+            s.rs->pump(Timestamp{now_ + round_trip()});
+            s.rs->pump(Timestamp{now_ + 2 * round_trip()});
+        });
         return nullptr;
     }
 
@@ -374,7 +390,7 @@ private:
         s.fills_high = s.fills.size();
         s.journal_position = r.position;
         auto& mm = s.rs->market_maker();
-        mm.restore(p, r.last_id);
+        mm.restore(p, ejournal::id_after_crash(r.last_id, wall_ns() / 1'000'000));
         if (r.has_params) apply(mm, r.params, Timestamp{now_});
         s.rs->set_operator_enabled(r.operator_on, Timestamp{now_});
         mm.set_overlay(static_cast<int>(r.overlay), r.bias, Timestamp{now_});
@@ -412,6 +428,7 @@ private:
     double expected_messages_{0};
     std::int64_t last_heartbeat_{0};
     std::uint8_t kill_cause_{0};
+    std::uint64_t first_kill_id_{static_cast<std::uint64_t>(wall_ns() / 1'000'000)};
 };
 
 }  // namespace qa::engine

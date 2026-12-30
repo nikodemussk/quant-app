@@ -14,10 +14,10 @@ namespace qa::restrict_quote {
 [[nodiscard]] constexpr std::int64_t whole_lots(std::int64_t shares, Qty lot) noexcept { return shares / lot.v * lot.v; }
 
 // The price may lean on a virtual position (portfolio skew, shares waiting for the auction); sizes follow the real one.
-inline void size_to_position(QuoteIntent& want, std::int64_t position, const QuotePolicy& p, Qty lot) noexcept {
-    const auto room = [&](std::int64_t left) { return Qty{whole_lots(std::max<std::int64_t>(0, std::min(p.quote_qty.v, left)), lot)}; };
-    if (want.bid.active()) want.bid.qty = room(p.max_position.v - position);
-    if (want.ask.active()) want.ask.qty = room(p.max_position.v + position);
+inline void size_to_position(QuoteIntent& want, std::int64_t position, Qty quote_qty, Qty max_position, Qty lot) noexcept {
+    const auto room = [&](std::int64_t left) { return Qty{whole_lots(std::max<std::int64_t>(0, std::min(quote_qty.v, left)), lot)}; };
+    if (want.bid.active()) want.bid.qty = room(max_position.v - position);
+    if (want.ask.active()) want.ask.qty = room(max_position.v + position);
 }
 
 // The leader has just moved against one side: take it away before the slower aggressors arrive. Never moves a quote forward.

@@ -54,11 +54,12 @@ public:
     }
 
     void erase(std::uint64_t ref) noexcept {
-        std::size_t i = hash(ref) & mask_;
-        while (slots_[i].ref != ref) {
-            if (slots_[i].ref == 0) return;
-            i = (i + 1) & mask_;
-        }
+        if (const VenueOrder* o = find(ref)) erase(o);
+    }
+
+    // `o` came from find(), with no insert or erase since: the slot is known, so nothing is looked up again.
+    void erase(const VenueOrder* o) noexcept {
+        std::size_t i = static_cast<std::size_t>(o - slots_.data());
         // Backward-shift deletion keeps probe chains intact without tombstones.
         std::size_t j = i;
         for (;;) {

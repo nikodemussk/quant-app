@@ -119,10 +119,11 @@ struct Heartbeat {
     double speed;               // 16 replay speed (0 = as fast as possible)
     double progress;            // 24 0..1 through the day's messages
     std::int64_t messages;      // 32 processed so far
-    std::uint32_t killed;       // 40
+    std::uint32_t killed;       // 40 any symbol
     std::uint32_t done;         // 44 replay finished
+    std::uint64_t kill_id;      // 48 grows with every kill, also across restarts: a re-arm names the last one its giver saw
 };
-static_assert(sizeof(Heartbeat) == 48);
+static_assert(sizeof(Heartbeat) == 56 && offsetof(Heartbeat, kill_id) == 48);
 
 struct Resync { std::uint64_t generation; std::int64_t ts; };
 static_assert(sizeof(Resync) == 16);
@@ -142,8 +143,10 @@ static_assert(sizeof(CommandAck) == 64);
 // ---- commands (warm -> engine) -----------------------------------------------------------------
 struct CmdEnable { std::uint64_t cmd_seq; std::uint16_t sym_id; std::uint8_t on; std::uint8_t pad[5]; };
 static_assert(sizeof(CmdEnable) == 16);
-struct CmdSimple { std::uint64_t cmd_seq; };  // Kill, Rearm
+struct CmdSimple { std::uint64_t cmd_seq; };  // Kill
 static_assert(sizeof(CmdSimple) == 8);
+struct CmdRearm { std::uint64_t cmd_seq; std::uint64_t kill_id; };
+static_assert(sizeof(CmdRearm) == 16);
 struct CmdSetParams { std::uint64_t cmd_seq; std::uint16_t sym_id; std::uint8_t pad[6]; ParamsBlock p; };
 static_assert(sizeof(CmdSetParams) == 144 && offsetof(CmdSetParams, p) == 16);
 struct CmdFlatten { std::uint64_t cmd_seq; std::uint16_t sym_id; std::uint8_t pad[6]; };

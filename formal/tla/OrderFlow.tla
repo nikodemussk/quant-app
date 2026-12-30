@@ -28,7 +28,7 @@ VARIABLES
   req, rep,         \* messages on their way to the venue, and reports on their way back
   rest,             \* orders resting at the venue
   crossed,          \* our own buy and sell met at the venue
-  flat,             \* the position the last Flatten was sent for, 0 = none sent
+  flat,             \* the position the last Flatten was sent for, 0 = none sent since quoting was last switched on
   lim               \* the position limit now
 vars == <<ord, pos, killed, enabled, breach, sent, req, rep, rest, crossed, flat, lim>>
 
@@ -42,7 +42,9 @@ Init == /\ ord = [s \in Slots |-> None]
         /\ pos = 0 /\ killed = FALSE /\ enabled = TRUE /\ breach = FALSE
         /\ sent = 0 /\ req = <<>> /\ rep = <<>> /\ rest = {} /\ crossed = FALSE /\ flat = 0 /\ lim = MaxPos
 
-MayQuote == enabled /\ ~killed
+Waiting  == ord["flat"].chased           \* a Flatten was asked for and waits for our quotes to come back
+MayQuote == enabled /\ ~killed /\ ~Waiting
+Forget(o) == [o EXCEPT !["flat"].chased = FALSE]
 
 (* ---- PreTradeRisk::check, the two parts that depend on other orders ---- *)
 RECURSIVE Sum(_, _)
@@ -110,13 +112,13 @@ CancelOne(s) ==   \* the quoter no longer wants this side
 
 Stop(k, e) ==
   /\ killed' = k /\ enabled' = e
-  /\ LET p == PullAll(ord, req, Quotes) IN ord' = p[1] /\ req' = p[2]
+  /\ LET p == PullAll(IF k THEN Forget(ord) ELSE ord, req, Quotes) IN ord' = p[1] /\ req' = p[2]
   /\ UNCHANGED <<pos, breach, sent, rep, rest, crossed, flat>>
 Kill    == ~killed /\ Stop(TRUE, enabled)
 Disable == enabled /\ Stop(killed, FALSE)
 Resume  == /\ (killed \/ ~enabled) /\ ~breach
-           /\ killed' = FALSE /\ enabled' = TRUE
-           /\ UNCHANGED <<ord, pos, breach, sent, req, rep, rest, crossed, flat>>
+           /\ killed' = FALSE /\ enabled' = TRUE /\ ord' = Forget(ord) /\ flat' = 0
+           /\ UNCHANGED <<pos, breach, sent, req, rep, rest, crossed>>
 
 \* set_risk_limits with a lower limit: a side whose open orders could pass it is pulled, messages in flight included.
 MayFill(o) == IF Free(o.st) THEN 0 ELSE Max(o.leaves, 0) + o.pq
@@ -127,16 +129,22 @@ LowerLimit ==
   /\ LET p == PullAll(ord, req, {s \in Quotes : OverLimit(Side(s), LowerTo)}) IN ord' = p[1] /\ req' = p[2]
   /\ UNCHANGED <<pos, killed, enabled, breach, sent, rep, rest, crossed, flat>>
 
-\* The operator's Flatten: quoting off, every quote pulled, and the whole position sent at once as an
-\* immediate-or-cancel order that no risk check sees.
+\* The operator's Flatten: quoting off and every quote pulled. When the last one is known to be gone, the whole position
+\* goes as an immediate-or-cancel order that no risk check sees.
 Flatten ==
-  /\ WithFlatten /\ flat = 0 /\ pos # 0 /\ sent < MaxSent /\ Free(ord["flat"].st)
-  /\ enabled' = FALSE /\ sent' = sent + 1 /\ flat' = pos
-  /\ LET p == PullAll(ord, req, Quotes)
-         sd == IF pos > 0 THEN -1 ELSE 1
-     IN /\ ord' = [p[1] EXCEPT !["flat"] = [None EXCEPT !.id = sent + 1, !.st = "PendingNew", !.side = sd, !.leaves = Abs(pos)]]
-        /\ req' = Append(p[2], [k |-> "New", id |-> sent + 1, side |-> sd, px |-> 0, q |-> Abs(pos), ioc |-> TRUE])
-  /\ UNCHANGED <<pos, killed, breach, rep, rest, crossed>>
+  /\ WithFlatten /\ flat = 0 /\ ~Waiting /\ sent < MaxSent /\ Free(ord["flat"].st)
+  /\ enabled' = FALSE
+  /\ LET p == PullAll(ord, req, Quotes) IN ord' = [p[1] EXCEPT !["flat"].chased = TRUE] /\ req' = p[2]
+  /\ UNCHANGED <<pos, killed, breach, sent, rep, rest, crossed, flat>>
+AllBack == \A s \in Quotes : Free(ord[s].st)
+FlattenSend ==
+  /\ Waiting /\ AllBack /\ flat' = pos
+  /\ IF pos = 0 THEN ord' = Forget(ord) /\ UNCHANGED <<sent, req>>
+     ELSE LET sd == IF pos > 0 THEN -1 ELSE 1
+          IN /\ sent' = sent + 1
+             /\ ord' = [ord EXCEPT !["flat"] = [None EXCEPT !.id = sent + 1, !.st = "PendingNew", !.side = sd, !.leaves = Abs(pos)]]
+             /\ req' = Append(req, [k |-> "New", id |-> sent + 1, side |-> sd, px |-> 0, q |-> Abs(pos), ioc |-> TRUE])
+  /\ UNCHANGED <<pos, killed, enabled, breach, rep, rest, crossed>>
 
 \* MarketMaker::on(ExecutionReport)
 Report ==
@@ -166,7 +174,7 @@ Report ==
         /\ breach' = (breach \/ (~late /\ ~legal))
         /\ killed' = k1
         /\ IF ~late /\ ~legal
-             THEN LET p == PullAll(ord1, req, Quotes) IN ord' = p[1] /\ req' = p[2]
+             THEN LET p == PullAll(Forget(ord1), req, Quotes) IN ord' = p[1] /\ req' = p[2]
              ELSE IF again THEN LET p == Pull(o1) IN ord' = [ord1 EXCEPT ![s] = p[1]] /\ req' = req \o p[2]
                   ELSE ord' = ord1 /\ req' = req
         /\ rep' = Tail(rep)
@@ -227,13 +235,13 @@ VenueCancels == VenueMayCancel /\ \E x \in rest :
 Step ==
   \/ \E s \in Quotes : \E px \in Prices, q \in Sizes : SendNew(s, px, q) \/ SendReplace(s, px, q)
   \/ \E s \in Quotes : CancelOne(s)
-  \/ Kill \/ Disable \/ Resume \/ Flatten \/ Report \/ BookWhileStopped
+  \/ Kill \/ Disable \/ Resume \/ Flatten \/ FlattenSend \/ Report \/ BookWhileStopped
   \/ VenueRequest \/ VenueFill \/ VenueCancels
 
 Next == (Step /\ UNCHANGED lim) \/ LowerLimit
 
 Spec == Init /\ [][Next]_vars
-Fair == Spec /\ WF_vars(Report /\ UNCHANGED lim) /\ WF_vars(VenueRequest /\ UNCHANGED lim) /\ WF_vars(BookWhileStopped /\ UNCHANGED lim)
+Fair == Spec /\ WF_vars(Report /\ UNCHANGED lim) /\ WF_vars(FlattenSend /\ UNCHANGED lim) /\ WF_vars(VenueRequest /\ UNCHANGED lim) /\ WF_vars(BookWhileStopped /\ UNCHANGED lim)
 
 (* ---- what must hold ---- *)
 Quiet == req = <<>> /\ rep = <<>>
@@ -271,6 +279,9 @@ NoSelfTrades == ~crossed
 
 \* A Flatten never turns a long position short, or a short one long.
 FlattenNeverFlips == flat # 0 => VenuePos * flat >= 0
+
+\* A Flatten that nobody takes back gets its answer: the order leaves, or there is nothing left to sell.
+FlattenGoesOut == Waiting ~> ~Waiting
 
 KilledDrains == [](killed => <>(rest = {} \/ ~killed))
 =============================================================================

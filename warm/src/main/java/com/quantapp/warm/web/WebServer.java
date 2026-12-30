@@ -353,7 +353,7 @@ public final class WebServer {
         }
         return switch (path) {
             case "/api/kill" -> cp.kill(op, reason);
-            case "/api/rearm" -> cp.rearm(op, reason);
+            case "/api/rearm" -> cp.rearm(op, reason, (long) num(b, "killId"));
             case "/api/speed" -> cp.speed(op, num(b, "speed"));
             case "/api/overlay" -> overlay(b, op, (int) num(b, "level"), reason);
             case "/api/enable" -> enable(b, op, Boolean.TRUE.equals(b.get("on")));

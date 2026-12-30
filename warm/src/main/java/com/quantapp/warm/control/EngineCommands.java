@@ -11,7 +11,8 @@ public interface EngineCommands {
     int ALL = 0xFFFF;
 
     boolean kill(long seq);
-    boolean rearm(long seq);
+    /** {@code killId}: the last kill the person saw. The engine refuses when there was another since. */
+    boolean rearm(long seq, long killId);
     boolean enable(long seq, int symId, boolean on);
     boolean flatten(long seq, int symId);
     boolean overlay(long seq, int symId, int level, double biasTicks);

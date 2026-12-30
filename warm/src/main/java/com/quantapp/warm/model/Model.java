@@ -92,7 +92,7 @@ public final class Model {
 
     public record ParamsEcho(long ts, long cmdSeq, int symId, Params params) {}
 
-    public record Heartbeat(long ts, long wallNs, double speed, double progress, long messages, boolean killed, boolean done) {}
+    public record Heartbeat(long ts, long wallNs, double speed, double progress, long messages, boolean killed, boolean done, long killId) {}
 
     public record CommandAck(long cmdSeq, long ts, boolean ok, String reason) {}
 }

@@ -55,15 +55,14 @@ public:
             case 'E':
             case 'C':
                 if (len < (h.type == 'E' ? kLenExecuted : kLenExecutedWithPrice)) return false;
-                return reduce(be64(m + 11), Qty{be32(m + 19)}, ts, MarketEventType::Execute);
+                return reduce(orders_.find(be64(m + 11)), be32(m + 19), ts, MarketEventType::Execute);
             case 'X':
                 if (len < kLenCancel) return false;
-                return reduce(be64(m + 11), Qty{be32(m + 19)}, ts, MarketEventType::PartialCancel);
+                return reduce(orders_.find(be64(m + 11)), be32(m + 19), ts, MarketEventType::PartialCancel);
             case 'D': {
                 if (len < kLenDelete) return false;
-                const VenueOrder* o = orders_.find(be64(m + 11));
-                if (o == nullptr) return true;
-                return reduce(o->ref, o->qty(), ts, MarketEventType::Delete);
+                VenueOrder* o = orders_.find(be64(m + 11));
+                return reduce(o, o != nullptr ? o->shares : 0, ts, MarketEventType::Delete);
             }
             case 'U': {
                 if (len < kLenReplace) return false;
@@ -74,7 +73,7 @@ public:
                 if (repl.ref == 0 || (repl.ref != old.ref && orders_.find(repl.ref) != nullptr)) [[unlikely]] return false;
                 // A replace loses priority: it is a delete followed by a new order.
                 sink_.on_event(MarketEvent{ts, MarketEventType::Delete, old.side, old.price(), old.qty(), old.ref});
-                orders_.erase(old.ref);
+                orders_.erase(o);
                 sink_.on_level_delta(old.side, old.price(), Qty{-old.qty().v});
                 sink_.on_event(MarketEvent{ts, MarketEventType::Submit, repl.side, repl.price(), repl.qty(), repl.ref});
                 orders_.insert(repl);  // the erase above made room
@@ -116,15 +115,15 @@ public:
     [[nodiscard]] std::size_t live_orders() const noexcept { return orders_.size(); }
 
 private:
-    bool reduce(std::uint64_t ref, Qty by, Timestamp ts, MarketEventType type) noexcept {
-        VenueOrder* o = orders_.find(ref);
+    // `o` is null for an order this source never saw: nothing to do, and not an error.
+    bool reduce(VenueOrder* o, std::uint32_t by, Timestamp ts, MarketEventType type) noexcept {
         if (o == nullptr) return true;
-        const std::uint32_t cut = static_cast<std::uint32_t>(by.v < o->shares ? by.v : o->shares);
+        const std::uint32_t cut = by < o->shares ? by : o->shares;
         const Side side = o->side;
         const Price px = o->price();
-        sink_.on_event(MarketEvent{ts, type, side, px, Qty{cut}, ref});
+        sink_.on_event(MarketEvent{ts, type, side, px, Qty{cut}, o->ref});
         o->shares -= cut;
-        if (o->shares == 0) orders_.erase(ref);
+        if (o->shares == 0) orders_.erase(o);
         sink_.on_level_delta(side, px, Qty{-static_cast<std::int64_t>(cut)});
         sink_.on_message_end(ts);
         return true;

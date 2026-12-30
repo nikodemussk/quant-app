@@ -233,6 +233,13 @@ inline Recovered recover(const std::string& path) {
     return r;
 }
 
+// Orders may have left after the last flush, so the last id in the journal proves nothing, and after two crashes in a row
+// neither does a fixed gap. The clock does: ten ids a millisecond, which no engine sends.
+[[nodiscard]] constexpr std::uint64_t id_after_crash(std::uint64_t last_in_journal, std::int64_t unix_ms) noexcept {
+    const auto by_clock = static_cast<std::uint64_t>(unix_ms) * 10;
+    return last_in_journal > by_clock ? last_in_journal : by_clock;
+}
+
 // ---- writer ---------------------------------------------------------------------------------------
 class Writer {
 public:
