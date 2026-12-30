@@ -1,0 +1,115 @@
+"""Bugs planted by eval.py. The list was fixed and committed before the first run.
+
+Each bug is a plausible slip. Where it makes sense it is planted in the TLA+ model, in the Lean model and in the C++ code,
+as an exact piece of text and its replacement. `claim` names the TLA+ claims (models.py) that are asked again."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+Edit = tuple[str, str, str]  # file, old text, new text
+
+
+@dataclass(frozen=True)
+class Bug:
+    name: str
+    what: str
+    claims: tuple[str, ...] = ()
+    tla: Edit | None = None
+    lean: Edit | None = None
+    cpp: tuple[Edit, ...] = ()
+
+
+MM, RING, SHM, EJ = "application/market_maker.hpp", "platform/spsc_ring.hpp", "platform/shm_ring.hpp", "adapters/outbound/journal/engine_journal.hpp"
+SPEC, POS, ORD, DOG = "domain/instruments/contract_spec.hpp", "domain/position/position.hpp", "domain/orders/order.hpp", "apps/mm_engine/warm_watchdog.hpp"
+LIFE = ("orders-prices", "orders-sizes")
+
+BUGS = [
+    # ---- rings
+    Bug("ring-one-too-many", "the ring takes one element more than it has room for", ("spsc-2",),
+        ("SpscRing.tla", "Full(t) == (head - t) % W = Cap", "Full(t) == (head - t) % W = Cap + 1"),
+        ("Ring.lean", "p := if s.head - s.cTail = cap then", "p := if s.head - s.cTail = cap + 1 then"),
+        ((RING, "if (head - cached_tail_ == Capacity) {", "if (head - cached_tail_ == Capacity + 1) {"),)),
+    Bug("ring-no-recheck", "after re-reading the consumer's index, a full ring is written anyway", ("spsc-2",),
+        ("SpscRing.tla", 'IF Full(tail) THEN "idle" ELSE IF StoreBuffer', "IF StoreBuffer"),
+        ("Ring.lean", "p := if s.head - s.tail = cap then .idle else .write", "p := .write"),
+        ((RING, "            if (head - cached_tail_ == Capacity) return false;\n", ""),)),
+    Bug("ring-frees-early", "the consumer gives the slot back before it has read it", ("spsc-2",),
+        ("SpscRing.tla", 'Release == /\\ c = "free"', 'Release == /\\ c \\in {"reading", "free"}'),
+        ("Ring.lean", "| release (s) : s.c = .free →", "| release (s) : s.c = .reading ∨ s.c = .free →"),
+        ((RING, "        out = buf_[tail & (Capacity - 1)];\n        tail_.store(tail + 1, std::memory_order_release);\n",
+                "        tail_.store(tail + 1, std::memory_order_release);\n        out = buf_[tail & (Capacity - 1)];\n"),)),
+    Bug("ring-relaxed", "the producer's index may become visible before the data (relaxed instead of release)", ("spsc-2",),
+        ("SpscRing.tla", 'THEN "early" ELSE "write"\n        /\\ UNCHANGED', 'THEN "early" ELSE "early"\n        /\\ UNCHANGED'),
+        None, ((RING, "head_.store(head + 1, std::memory_order_release)", "head_.store(head + 1, std::memory_order_relaxed)"),)),
+    Bug("shm-forgets-padding", "the space check forgets the padding at the end of the file", ("shm-8", "shm-crashes"),
+        ("ShmRing.tla", "ELSE ToEnd + p.len\n", "ELSE p.len\n"), None,
+        ((SHM, "need <= to_end ? need : to_end + need;", "need;"),)),
+    Bug("shm-tail-without-padding", "the published position leaves the padding out", ("shm-8", "shm-crashes"),
+        ("ShmRing.tla", "tail' = tail + p.i + p.len", "tail' = tail + p.len"), None,
+        ((SHM, "            tail += to_end;\n", ""),)),
+    Bug("shm-frees-early", "the reader frees the batch before it has worked through it", ("shm-8", "shm-crashes"),
+        ("ShmRing.tla", "c' = [CIdle EXCEPT !.at = \"next\", !.h = head, !.t = tail]\n         /\\ head < tail\n         /\\ UNCHANGED <<mem, head, ",
+         "c' = [CIdle EXCEPT !.at = \"next\", !.h = head, !.t = tail]\n         /\\ head < tail /\\ head' = tail\n         /\\ UNCHANGED <<mem, "), None,
+        ((SHM, "        std::size_t n = 0;\n        auto* d", "        std::size_t n = 0;\n        head_ref().store(tail, std::memory_order_release);\n        auto* d"),)),
+    # ---- journal and recovery
+    Bug("journal-keeps-torn-tail", "a restart writes behind the half-written record instead of cutting it off", ("journal",),
+        ("Journal.tla", "Cut(f) == Valid(f)", "Cut(f) == f"), None,
+        ((EJ, "cut(r.valid_bytes); seq_", "cut(r.valid_bytes + r.torn_bytes); seq_"),)),
+    Bug("journal-forgets-last-id", "a restart starts again at order id 1", ("journal",),
+        ("Journal.tla", "lastId' = MaxId(Sent(v))", "lastId' = 0"), None, ((EJ, "                last_id = r.id;\n", ""),)),
+    Bug("journal-tells-first", "telemetry reports a fill before the journal has it", ("journal",),
+        ("Journal.tla", 'Tell == /\\ st = "run" /\\ buf = <<>> /\\', 'Tell == /\\ st = "run" /\\')),
+    Bug("journal-loses-open-orders", "a restart does not close the old engine's orders in the journal", ("journal",),
+        ("Journal.tla", 'IN buf\' = [i \\in 1..n |-> Rec("cancelled", q[i], Fills(v))]', "IN buf' = <<>>")),
+    # ---- watchdog
+    Bug("watchdog-does-not-kill", "a lost warm path is noticed but the kill switch stays off", ("watchdog",),
+        ("Watchdog.tla", "IF lost THEN <<TRUE, epoch + 1, blind>>", "IF lost THEN <<killed, epoch + 1, blind>>")),
+    Bug("watchdog-trusts-old-stamp", "the stamp a dead process left behind counts as a sign of life", ("watchdog",),
+        ("Watchdog.tla", '/\\ wd\' = "Waiting" /\\ last\' = stamp', '/\\ wd\' = "Up" /\\ last\' = stamp'), None,
+        ((DOG, "State state_{State::Waiting};", "State state_{State::Up};"),)),
+    Bug("watchdog-rearm-unchecked", "a re-arm is obeyed although the warm path is lost", ("watchdog",),
+        ("Watchdog.tla", 'ELSE IF w # "Up" \\/ (Epoch', 'ELSE IF (Epoch')),
+    # ---- order flow
+    Bug("orders-no-chase", "a stop does not send a cancel after an order that is still on its way", LIFE,
+        ("OrderFlow.tla", "ELSE IF StrictPull /\\ ~o.chased", "ELSE IF FALSE /\\ ~o.chased"), None,
+        ((MM, "        if (cfg_.strict_pull) for (Order* o : {&bid_, &ask_, &bid2_, &ask2_}) chase(*o, ts);\n", ""),)),
+    Bug("orders-chased-seen-as-live", "an order with a cancel behind it counts as an ordinary live order", LIFE,
+        ("OrderFlow.tla", "again == ~late /\\ StrictPull", "again == ~late /\\ FALSE"), None,
+        ((MM, "        if (cfg_.strict_pull && is_quote(o) && (o->cancel_chased || !may_quote())) send_cancel(*o, r.ts);\n", ""),)),
+    Bug("orders-fill-forgets-cancel", "a partial fill makes an order with a pending cancel look live again", LIFE,
+        ("OrderFlow.tla", 'IF o.st \\in {"PendingCancel", "PendingReplace"} THEN o.st', 'IF o.st = "PendingReplace" THEN o.st'), None,
+        ((MM, "(o->state == OrderState::PendingCancel || o->state == OrderState::PendingReplace)", "(o->state == OrderState::PendingReplace)"),)),
+    Bug("orders-replace-keeps-size", "a confirmed replace does not take over the new size", LIFE,
+        ("OrderFlow.tla", '!.leaves = IF r.k \\in {"Fill", "Replaced"} THEN', '!.leaves = IF r.k = "Fill" THEN'), None,
+        ((MM, "                o->leaves = r.leaves;\n                apply(*o, OrderState::Live, r);", "                apply(*o, OrderState::Live, r);"),)),
+    Bug("orders-late-report", "a late report for a finished order is not ignored", LIFE,
+        ("OrderFlow.tla", 'S = {} \\/ (Terminal(o.st) /\\ r.k # "Fill")', "S = {}"), None,
+        ((MM, "        if (is_terminal(o->state) && r.type != ExecType::Fill) return;  // late report for a finished order\n", ""),)),
+    Bug("orders-table-no-fill", "the state machine forbids a fill while a cancel is pending", LIFE,
+        ("OrderStates.tla", '-> {"Cancelled", "PartiallyFilled", "Filled"}', '-> {"Cancelled", "PartiallyFilled"}'),
+        ("OrderState.lean", "| .PendingCancel, t => t == .Cancelled || t == .PartiallyFilled || t == .Filled", "| .PendingCancel, t => t == .Cancelled || t == .PartiallyFilled"),
+        ((ORD, "to == S::Cancelled || to == S::PartiallyFilled || to == S::Filled;\n        case S::Filled", "to == S::Cancelled || to == S::PartiallyFilled;\n        case S::Filled"),)),
+    Bug("orders-table-revives", "the state machine lets a finished order come back to life", LIFE,
+        ("OrderStates.tla", '[] OTHER                    -> {"PendingNew"}', '[] OTHER                    -> {"PendingNew", "Live"}'),
+        ("OrderState.lean", "| .Rejected, t => t == .PendingNew", "| .Rejected, t => t == .PendingNew || t == .Live"),
+        ((ORD, "case S::Rejected: return to == S::PendingNew;", "case S::Rejected: return to == S::PendingNew || to == S::Live;"),)),
+    Bug("limit-ignores-position", "the position check looks at the new order alone", ("fix-count-in-flight",),
+        ("OrderFlow.tla", "Abs(pos + Others(s) + OwnRest(s)", "Abs(Others(s) + OwnRest(s)"),
+        ("Exposure.lean", "0 ≤ q → s.worst + q ≤ limit →", "0 ≤ q → s.may.sum + q ≤ limit →"),
+        (("domain/risk/pre_trade_risk.hpp", "worst = position.v + sign(o.side) * o.qty.v", "worst = sign(o.side) * o.qty.v"),)),
+    # ---- arithmetic
+    Bug("books-sell-adds-cost", "cash is reduced on sales as well as on purchases", (), None,
+        ("Ledger.lean", "cash   := b.cash - sgn f * f.px * f.qty", "cash   := b.cash - f.px * f.qty"),
+        ((POS, "cash_e4_ -= s * px.v * qty.v;", "cash_e4_ -= px.v * qty.v;"),)),
+    Bug("books-fee-per-fill", "the fee is charged per fill instead of per share", (), None,
+        ("Ledger.lean", "b.fees + f.fee * f.qty", "b.fees + f.fee"),
+        ((POS, "fees_e4_ += fee_per_share_e4 * qty.v;", "fees_e4_ += fee_per_share_e4;"),)),
+    Bug("price-off-grid", "a quote between two ticks is rounded instead of refused", (), None,
+        ("Contract.lean", "if n = 0 ∨ n % s.tickNanos ≠ 0 then none", "if n = 0 then none"),
+        ((SPEC, "if (nanos <= 0 || nanos % tick_nanos() != 0)", "if (nanos <= 0)"),)),
+    Bug("price-unbounded", "the largest price is not checked", (), None,
+        ("Contract.lean", "if t = 0 ∨ t > maxPoints * s.perPoint then none", "if t = 0 then none"),
+        ((SPEC, "if (ticks <= 0 || ticks > kMaxPoints * ticks_per_point) return std::nullopt;\n        return Price{ticks", "if (ticks <= 0) return std::nullopt;\n        return Price{ticks"),)),
+    Bug("price-wrong-contract", "the 2-year note is entered with the tick of the 5-year", (), None,
+        ("Contract.lean", '⟨"ZT", 2000, 256⟩', '⟨"ZT", 2000, 128⟩'), ((SPEC, '"2-Year T-Note", 2\'000, 256,', '"2-Year T-Note", 2\'000, 128,'),)),
+]

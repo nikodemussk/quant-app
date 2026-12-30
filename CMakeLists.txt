@@ -69,6 +69,9 @@ target_link_libraries(mm_engine PRIVATE qa_core)
 add_executable(golden_replay tests/golden/golden_replay.cpp)
 target_link_libraries(golden_replay PRIVATE qa_core)
 
+# The link between the models in formal/ and this code (docs/FORMAL.md).
+add_executable(formal_link formal/link/link.cpp)
+target_link_libraries(formal_link PRIVATE qa_core)
 add_executable(itch_fuzz tests/fuzz/itch_fuzz.cpp)
 target_link_libraries(itch_fuzz PRIVATE qa_core)
 
