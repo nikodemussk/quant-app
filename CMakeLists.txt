@@ -151,6 +151,8 @@ endif()
 # ETF research (docs/ETF.md). No fused multiply-add: etf/tests compares its results with Python's to the last digit.
 add_executable(etf_quotes apps/etf_quotes/etf_quotes.cpp)
 target_link_libraries(etf_quotes PRIVATE qa_core)
+add_executable(book_at apps/outside_prices/book_at.cpp)
+target_link_libraries(book_at PRIVATE qa_core)
 if(NOT MSVC)
   target_compile_options(etf_quotes PRIVATE -ffp-contract=off)
 endif()

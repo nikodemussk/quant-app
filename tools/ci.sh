@@ -35,6 +35,7 @@ python3 -m unittest statements.tests.test_statements
 python3 -m unittest retail.tests.test_retail
 python3 -m unittest quality.tests.test_quality
 QA_BUILD=build python3 -m unittest etf.tests.test_etf
+QA_BUILD=build python3 tests/outside_prices_test.py
 
 step "3/9 hexagon rule (domain/ and application/ include no OS, socket or venue header)"
 python3 tools/check_domain_purity.py
