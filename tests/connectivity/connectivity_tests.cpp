@@ -8,6 +8,7 @@
 #include "adapters/inbound/udp_feed/udp_rewinder.hpp"
 #include "adapters/outbound/ouch/order_transport.hpp"
 #include "apps/mock_exchange/feed_publisher.hpp"
+#include "apps/mock_exchange/mock_exchange.hpp"
 
 using namespace qa;
 
@@ -178,6 +179,34 @@ TEST(OrderClient, RefusesEverythingUntilReconciledAndAlwaysAnswers) {
     o.drain([&](const ExecutionReport& r) { rejected += r.type == ExecType::Rejected; });
     EXPECT_EQ(rejected, 1);
     EXPECT_EQ(o.orders_sent(), 0u);
+}
+
+// A cancel that meets a replace on the way names an order that is gone: it has to follow the new one.
+TEST(OrderClient, ACancelBehindAReplaceReachesTheReplacement) {
+    const Credentials cred("tester", "t0psecret");
+    mock::MockExchange exchange(0, cred, 7, 100'000'000);
+    soup::ClientConfig cfg;
+    cfg.backoff_min_ns = 5'000'000;
+    ouch::OrderClient o("SYNTH", "QAPP", cred, cfg, 1000);
+    ouch::OrderTransport link(o, net::Endpoint{0x7F000001U, exchange.port()});
+    std::int64_t now = 0;
+    const auto run = [&](int ms, auto done) {
+        for (int i = 0; i < ms && !done(); ++i) {
+            now += 1'000'000;
+            exchange.step(now);
+            link.step(now);
+            o.drain([](const ExecutionReport&) {});
+            link.flush(now);
+        }
+        return done();
+    };
+    ASSERT_TRUE(run(20'000, [&] { return o.phase() == ouch::OrderClient::Phase::Ready; }));
+    ASSERT_TRUE(o.send(NewOrder{OrderId{1}, {}, Side::Buy, Price{100'000}, Qty{100}, false}, Timestamp{now}));
+    ASSERT_TRUE(run(2'000, [&] { return exchange.open().size() == 1; }));
+    (void)run(50, [] { return false; });
+    ASSERT_TRUE(o.replace(OrderId{1}, Price{99'900}, Qty{100}, Timestamp{now}));
+    ASSERT_TRUE(o.cancel(OrderId{1}, Timestamp{now}));
+    EXPECT_TRUE(run(2'000, [&] { return exchange.open().empty(); }));
 }
 
 TEST(Ouch42Inbound, LengthsMustMatchExactlyAndFieldsMustBeInRange) {

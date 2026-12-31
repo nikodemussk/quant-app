@@ -117,7 +117,7 @@ final class HttpSecurityTest {
     }
 
     private static void beat(MappedRing r, long tsMs, boolean done) {
-        r.write(Wire.HEARTBEAT, buf(48).putLong(0, tsMs * 1_000_000).putDouble(16, 60).putInt(44, done ? 1 : 0));
+        r.write(Wire.HEARTBEAT, buf(56).putLong(0, tsMs * 1_000_000).putDouble(16, 60).putInt(44, done ? 1 : 0));
     }
 
     private static boolean until(Callable<Boolean> c) throws Exception {
@@ -304,7 +304,7 @@ final class HttpSecurityTest {
             ok(sentMax.get() == 3000 && sentRisk.get() == 500, "approval applies only the proposed change: the limit lowered meanwhile stays lowered");
 
             // roles
-            ok(post(vic, "/api/flatten", "symbol", "ALL").code() == 403 && post(vic, "/api/rearm", "reason", "x").code() == 403, "a viewer cannot trade or re-arm");
+            ok(post(vic, "/api/flatten", "symbol", "ALL").code() == 403 && post(vic, "/api/rearm", "reason", "x", "killId", 1).code() == 403, "a viewer cannot trade or re-arm");
             r = post(vic, "/api/kill", "operator", "risk", "reason", "looks wrong");
             ok(r.code() == 200 && "vic".equals(((Map<?, ?>) r.json().get("result")).get("operator")), "a viewer can kill, recorded under their own name even when claiming to be 'risk'");
 

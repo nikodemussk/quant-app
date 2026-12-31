@@ -2,7 +2,7 @@
 
 C++ (domain/, application/): only the C++ standard library and each other, never an OS, socket, platform or adapter header;
 and domain/ never includes application/.
-Python (longterm/): domain imports only the standard library's calculations, application only domain. 
+Python (PYTHON_CONTEXTS): domain imports only the standard library's calculations, application only domain. 
 Java (the warm path): each package may use only the packages listed for it, so dependencies point inwards and cannot form a
 circle. A new arrow is a decision: add it here. Run in CI before the build.
 """
@@ -14,7 +14,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAY_INCLUDE = {"domain": ("domain/",), "application": ("domain/", "application/")}
 FORBIDDEN_SYSTEM = {"windows.h", "pthread.h", "sched.h", "sys/socket.h", "unistd.h", "intrin.h", "x86intrin.h"}
-PURE_MODULES = {"collections", "dataclasses", "datetime", "math", "statistics", "typing"}
+PYTHON_CONTEXTS = ("longterm", "rates", "assetbacked", "etf", "mbs", "shopwatch", "statements", "retail", "quality")  # separate research contexts; none may use another
+PURE_MODULES = {"bisect", "collections", "dataclasses", "datetime", "math", "statistics", "typing"}
 MAY_IMPORT = {"domain": {"domain"}, "application": {"domain", "application"}}
 WARM = ROOT / "warm/src/main/java/com/quantapp/warm"
 WARM_MAY_USE = {
@@ -42,7 +43,7 @@ def cpp_violations(layer):
 
 
 def imported(node, layer):
-    """(is it our own package, top name) of an import statement in longterm/<layer>/."""
+    """(is it our own package, top name) of an import statement in <context>/<layer>/."""
     if isinstance(node, ast.Import):
         return [(False, a.name.split(".")[0]) for a in node.names]
     if node.level == 0:
@@ -53,7 +54,7 @@ def imported(node, layer):
 
 
 def python_violations(layer):
-    for f in sorted((ROOT / "longterm" / layer).glob("*.py")):
+    for f in sorted(f for c in PYTHON_CONTEXTS for f in (ROOT / c / layer).glob("*.py")):
         for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 for ours, name in imported(node, layer):
@@ -77,5 +78,5 @@ def warm_violations():
 
 bad = [v for layer in ("domain", "application") for check in (cpp_violations, python_violations) for v in check(layer)]
 bad += warm_violations()
-print("\n".join(bad) if bad else "dependencies point inwards: domain/ and application/ in C++ and longterm/, and the warm path's packages")
+print("\n".join(bad) if bad else "dependencies point inwards: domain/ and application/ in C++ and the Python research contexts, and the warm path's packages")
 sys.exit(1 if bad else 0)

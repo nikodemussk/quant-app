@@ -21,21 +21,37 @@ step "2/9 unit tests"
 ./build/engine_recovery_tests --gtest_brief=1
 ./build/connectivity_tests --gtest_brief=1
 ./build/fix_tests --gtest_brief=1
+./build/futures_tests --gtest_brief=1
 fixdir=$(mktemp -d); ./build/fix_trials "${FIX_TRIALS:-300}" 1 "$fixdir"; rm -rf "$fixdir"
 ./build/ouch_trials --trials "${OUCH_TRIALS:-300}"
 QA_BUILD=build python3 tests/tools_tests.py
+python3 tests/test_profit_levers.py
 python3 -m unittest longterm.tests.test_longterm
+python3 -m unittest rates.tests.test_rates
+python3 -m unittest assetbacked.tests.test_assetbacked
+python3 -m unittest mbs.tests.test_mbs
+python3 -m unittest shopwatch.tests.test_domain shopwatch.tests.test_parsing shopwatch.tests.test_shops
+python3 -m unittest statements.tests.test_statements
+python3 -m unittest retail.tests.test_retail
+python3 -m unittest quality.tests.test_quality
+QA_BUILD=build python3 -m unittest etf.tests.test_etf
+QA_BUILD=build python3 tests/outside_prices_test.py
 
 step "3/9 hexagon rule (domain/ and application/ include no OS, socket or venue header)"
 python3 tools/check_domain_purity.py
 
+step "3b/9 formal checks: models, proofs and their link to the code (formal/get_tools.sh lean fetches the checkers; without them a part is skipped)"
+QA_BUILD=build python3 formal/check.py
+
 step "4/9 sanitizers (GCC ASan + UBSan): unit tests and fuzzing"
 CXX=${SAN_CXX:-g++} cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQA_SANITIZE=ON >/dev/null
-cmake --build build-asan -j "$JOBS" --target domain_tests engine_recovery_tests connectivity_tests fix_tests itch_fuzz connectivity_fuzz fix_fuzz
+cmake --build build-asan -j "$JOBS" --target domain_tests engine_recovery_tests connectivity_tests fix_tests futures_tests itch_fuzz connectivity_fuzz fix_fuzz dbn_fuzz
 ./build-asan/domain_tests --gtest_brief=1
 ./build-asan/engine_recovery_tests --gtest_brief=1
 ./build-asan/connectivity_tests --gtest_brief=1
 ./build-asan/fix_tests --gtest_brief=1
+./build-asan/futures_tests --gtest_brief=1
+./build-asan/dbn_fuzz --iterations "${DBN_FUZZ_ITERATIONS:-1000}" --seed "${FUZZ_SEED:-$RANDOM}"
 ./build-asan/fix_fuzz "${FIX_FUZZ_SECONDS:-15}"
 ./build-asan/connectivity_fuzz --iterations "${NET_FUZZ_ITERATIONS:-20000}"
 CORPUS=()
@@ -44,6 +60,7 @@ CORPUS=()
 
 step "5/9 golden replay (determinism, recorded journals, book = sum of live orders at every message)"
 ./build/golden_replay
+python3 tests/engine_equals_backtest.py --bin build --data "$DATA"
 
 bash tests/connectivity/udp_equivalence.sh build
 

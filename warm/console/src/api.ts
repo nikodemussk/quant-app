@@ -8,7 +8,7 @@ export interface Params {
 
 export interface SymbolRow {
   id: number; symbol: string; name: string; venue: string; tick: number; lot: number
-  ts?: string; overlay?: number; operatorOn?: boolean; inSession?: boolean; quoting?: boolean; killed?: boolean; feedOk?: boolean; sessionOver?: boolean
+  ts?: string; overlay?: number; operatorOn?: boolean; inSession?: boolean; quoting?: boolean; killed?: boolean; flattening?: boolean; feedOk?: boolean; sessionOver?: boolean
   working?: number; bid?: number; bidQty?: number; ask?: number; askQty?: number
   ourBid?: number; ourBidQty?: number; ourAsk?: number; ourAskQty?: number
   position?: number; pnl?: number; fees?: number; fair?: number
@@ -25,7 +25,7 @@ export interface Command { seq: number; operator: string; action: string; detail
 
 export interface State {
   version: number
-  engine: { connected: boolean; clock?: string; speed?: number; progress?: number; messages?: number; done?: boolean; killed: boolean; telemetryRecords: number }
+  engine: { connected: boolean; clock?: string; speed?: number; progress?: number; messages?: number; done?: boolean; killId?: number; killed: boolean; telemetryRecords: number }
   symbols: SymbolRow[]
   risk: {
     status: { grossUsd: number; netUsd: number; pnlUsd: number; peakPnlUsd: number; drawdownUsd: number; rejectsPerMinute: number; breach: string | null }

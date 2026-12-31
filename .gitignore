@@ -19,3 +19,4 @@ _sync*/
 *.tmp
 *.fixstore
 .env
+formal/.tools/

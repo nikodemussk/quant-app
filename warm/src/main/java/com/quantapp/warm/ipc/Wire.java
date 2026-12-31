@@ -47,7 +47,7 @@ public final class Wire {
     }
 
     public static Heartbeat heartbeat(ByteBuffer b) {
-        return new Heartbeat(b.getLong(0), b.getLong(8), b.getDouble(16), b.getDouble(24), b.getLong(32), b.getInt(40) != 0, b.getInt(44) != 0);
+        return new Heartbeat(b.getLong(0), b.getLong(8), b.getDouble(16), b.getDouble(24), b.getLong(32), b.getInt(40) != 0, b.getInt(44) != 0, b.getLong(48));
     }
 
     public static CommandAck ack(ByteBuffer b) {
@@ -82,6 +82,7 @@ public final class Wire {
         return b;
     }
 
+    public static ByteBuffer rearm(long seq, long killId) { return buf(16).putLong(0, seq).putLong(8, killId); }
     public static ByteBuffer simple(long seq) { return buf(8).putLong(0, seq); }
 
     public static ByteBuffer setParams(long seq, int symId, Params p) {

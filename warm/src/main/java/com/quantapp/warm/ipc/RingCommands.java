@@ -10,7 +10,7 @@ public final class RingCommands implements EngineCommands {
     public RingCommands(MappedRing ring) { this.ring = ring; }
 
     @Override public boolean kill(long seq) { return ring.write(Wire.CMD_KILL, Wire.simple(seq)); }
-    @Override public boolean rearm(long seq) { return ring.write(Wire.CMD_REARM, Wire.simple(seq)); }
+    @Override public boolean rearm(long seq, long killId) { return ring.write(Wire.CMD_REARM, Wire.rearm(seq, killId)); }
     @Override public boolean enable(long seq, int symId, boolean on) { return ring.write(Wire.CMD_ENABLE, Wire.enable(seq, symId, on)); }
     @Override public boolean flatten(long seq, int symId) { return ring.write(Wire.CMD_FLATTEN, Wire.flatten(seq, symId)); }
     @Override public boolean overlay(long seq, int symId, int level, double biasTicks) {

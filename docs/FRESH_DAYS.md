@@ -1,5 +1,8 @@
 # Fresh-day test on real Nasdaq data
 
+> **Withdrawn on 30 December 2026.** The dollar results below came from a simulator that gave fills a plain order of ours could not have had. Corrected, the desk loses
+> money on every recorded day: [FILL_ERROR.md](FILL_ERROR.md). Kept as a record.
+
 ## Plan, written before any of these days was opened
 
 **Question.** Does the frozen round 7 desk (now `tools/round7_config.json`: 45 names, 50 µs, 60 s impact) make money on real days
@@ -85,3 +88,19 @@ $11,318.18 in total, against $11,331 published (0.1% less).
 
 Do not trade this configuration. A next version has to be designed on days already used, frozen, and tested on the unopened 2026 files.
 That version is round 8; its test is in [ROUND8.md](ROUND8.md).
+
+## One more unseen day, 30 May 2019: plan, written before it was opened
+
+Nasdaq's server has this day in the folder of another exchange (PSX), which is why it was missed. Nobody has used it.
+
+- **Runs once** through `tools/fresh_day.py`, with the frozen round 8 desk. The result is reported whatever it is.
+- **Prediction:** the 2019 to January 2020 mean, $2,118 a day. The eight days behind it ranged widely, so one day cannot confirm or refute the desk.
+  Only a loss larger than any of the 21 days would count as a warning.
+- **A challenger** from the same week's search runs on it too, but only if the search has fixed one before this day is opened.
+
+**Changed on 30 December 2026, still before the day was opened.** The simulator turned out to give fills a plain order of ours could not have had
+([FILL_ERROR.md](FILL_ERROR.md)). The day is scored with the corrected one, same desk. New prediction: **-$2,037**, the corrected mean of the
+eight days of 2019 and January 2020 (-$1,076 to -$3,151). There is no challenger: all twelve lose money too.
+
+**Result: -$1,601.38** on 45 names, one run. Close to the prediction and the 22nd losing day of 22. The simulator used before would have reported
++$3,129.01 for the same day. The total that `fresh_day.py` prints over all fresh days mixes both simulators and means nothing.

@@ -20,18 +20,27 @@ invented, so its PnL means nothing (`docs/SYNTHETIC_MARKET.md`). `run_demo.ps1` 
 ## Layout
 
 ```
-domain/        pure C++: shared kernel, order book, L3 order store, fair value, quoter, risk, orders, position
+domain/        pure C++: shared kernel, order book, L3 order store, fair value, quoter, risk, orders, position, futures contract specifications
 application/   ports (C++20 concepts) and the MarketMaker use case
-adapters/      inbound: itch/ (ITCH 5.0 book builder, event source, .gz reader), lobster/
+adapters/      inbound: itch/ (ITCH 5.0 book builder, event source, .gz reader), lobster/, cme/ (Databento DBN order-by-order files)
                outbound: ouch/ (OUCH 4.2), sim_venue/, journal/
 platform/      TSC clock, SPSC ring, CPU pinning (Windows and Linux)
-apps/          simulation/ (a replayed session), backtest, mm_engine, paper_trader, bench, synth_gen, itch_extract, research/signal_research, pcap_tools/ (composition roots)
+apps/          simulation/ (a replayed session), backtest, futures_backtest, synth (made-up futures days), mm_engine, paper_trader, bench, synth_gen, itch_extract, research/signal_research, pcap_tools/ (composition roots)
 models/        fitted drift-signal models (leave-one-day-out and all-days)
 warm/          the desk's warm path (Java) and console (React)
 longterm/      long-term research: weather and trend rules on natural gas (Python); places no orders
+rates/         Treasury curve research: trend, carry and curve-shape rules (Python); places no orders
+assetbacked/   what auto loan and credit card ABS are worth, and what losses they survive (Python); places no orders
+mbs/           agency MBS: model value, rate risk and Treasury hedge (Python); places no orders
+shopwatch/     online shop prices: how much and how long a company's goods are discounted (Python); places no orders
+statements/    a company's situation from its SEC filings, graded, with warnings (Python); says nothing about share prices
+retail/        do discounts foretell falling margins, profits and share prices of shops? (Python); places no orders
+quality/       do good financial statements earn money? evidence and a labelled paper portfolio (Python); places no orders
+etf/           ETF lead-lag research (Python, fast evaluator in apps/etf_quotes); places no orders
 tests/         unit, recovery and connectivity tests, fault injection, browser test, fuzz/, golden/golden_replay + recorded journal hashes
 tools/         verify_backtest.py (independent PnL check), check_domain_purity.py (which layer may use which),
                fill_attribution.py, fill_state_markouts.py (markout by book state), compare_variants.py,
+               profit_levers.py (what better fees, speed or size would be worth; docs/PROFIT_LEVERS.md),
                cv_signal.py (leave-one-day-out grid), nested_symbol_select.py (per-name selection)
 docs/          ARCHITECTURE.md: contexts, layers and rules. BACKTEST_RESULTS.md: every result so far, with method and caveats
 bin/windows/   prebuilt backtest.exe, bench.exe, signal_research.exe, synth_gen.exe for this PC (Kaby Lake, AVX2)
@@ -259,9 +268,17 @@ python3 tools/fresh_day.py data/itch/subsets/YYYYMMDD
 ```
 
 Error bars, break-even grid, PnL breakdown, and one frozen-configuration run per unseen day. See `docs/STATISTICS.md`.
-Unseen days: 2019 to 2021 (7 days) mean $1,177 a day, not settled; December 2025 (8 days) mean -$30,290 a day, refuted.
-Do not trade that configuration (round 7, `docs/FRESH_DAYS.md`). Its successor, round 8, earned a simulated $2,029 a day on
-three unseen days of 2026 (95% $760 to $3,297), nearly all of it exchange rebate: promising, thin, not ready for real money (`docs/ROUND8.md`).
+**Do not trade the stock market maker.** On all 22 recorded days it loses money, about $1,630 a day. Profits reported before 30 December 2026 came
+from an error in the simulated fills: `docs/FILL_ERROR.md`. The quotes of two other exchanges do not save it: `docs/OUTSIDE_PRICES.md`.
+
+## Treasury and mortgage futures
+
+```bash
+./build/synth_futures day.dbn --futures ZNH6        # a made-up day to try it on
+./build/futures_backtest --dbn day.dbn --futures ZNH6
+```
+Replays a Databento `mbo` file for ZT, ZF, ZN, TN, ZB, UB or a UMBS TBA contract through the same market maker. Tested on made-up data
+only: no result on real futures data exists, so nothing is known about its profit. Formats, fees and what is unverified: `docs/FUTURES.md`.
 
 ## Long-term research
 
@@ -270,6 +287,57 @@ python3 -m longterm test
 ```
 A weather rule for natural gas, chosen on 1997 to 2010 and tested once on 2011 to 2024: 0.06% a year, 95% -3.72% to 3.83%. No edge;
 do not trade it. Method and data sources: `docs/LONG_TERM.md`.
+
+```bash
+python3 -m rates test
+```
+Treasury curve rules, one of eight chosen on 1987 to 2009 (63-day trend) and tested once on 2010 to 2026: 3.14% a year after costs,
+95% -1.54% to 7.82%. Not settled; do not trade it. Method: `docs/RATES.md`.
+
+```bash
+python3 -m assetbacked value
+```
+Values example auto loan and card deals under loss scenarios. The deals and most inputs are assumed, and there are no free ABS prices, so
+nothing here tests a profit. Method, sources and the charge-off study: `docs/ABS.md`.
+
+```bash
+python3 -m mbs hedge
+```
+Model value and Treasury hedge of a mortgage pass-through. Prepayments, volatility and spread are assumed, and no mortgage price is used, so
+nothing here tests a profit. On real rates, a 10-year hedge removed 64% to 73% of mortgage rate variance in 2015 to 2026: `docs/MBS.md`.
+
+```bash
+python3 -m shopwatch check
+```
+Collects shop prices through official APIs (your own keys) or pages whose terms and robots.txt allow it, and flags persistent discounting.
+Never run against a real shop, and no claim that the signal makes money: `docs/SHOPWATCH.md`.
+
+```bash
+python3 -m statements analyse TGT
+python3 -m statements compare TGT WMT COST
+```
+A company's situation from its SEC filings: figures, scores, strengths and warnings, each with the filing it comes from, as known on any past
+day (`--as-of`). Warnings are common at healthy companies too, so they are a reason to read the filing, not a forecast: `docs/STATEMENTS.md`.
+
+```bash
+python3 -m retail study
+python3 -m retail watch
+```
+Ten points more inventory growth than sales growth are followed by 0.8 points less gross margin next quarter (128 companies, 2012 to 2026).
+Share prices fall with margins in the same year, but no later reaction was found, and the one rule tested on industries lost 3.2% a year
+(95% -5.95% to -0.51%): refuted. `docs/RETAIL.md`.
+
+```bash
+python3 -m quality portfolio
+```
+Buying companies with good statements against bad ones: not settled in either test. Published portfolios, 2015 to 2026: -0.80% a year (97.5%
+-6.22% to 4.62%). Own scores on SEC data, 2011 to 2025: 3.31% (99.5% -9.64% to 16.26%). Do not trade it: `docs/QUALITY.md`.
+
+```bash
+python3 -m etf run --data data/itch/subsets --binary build/etf_quotes --cache /tmp/etf
+```
+Taking the lagging quote of a related ETF: -$2,062 a day on the 13 later days at 50 µs (95% -$2,642 to -$1,481), refuted at every latency
+tested. The lag is real but smaller than spread and fees. Method: `docs/ETF.md`.
 
 ## Paper trading and exchange sessions (Linux/WSL)
 
@@ -282,6 +350,13 @@ See `docs/CONNECTIVITY.md`.
 numbers and order recovery after a disconnect or crash. Loopback only; reaching a venue needs a TLS terminator. Tested
 against a mock venue and QuickFIX, not certified by any venue. Try it with `fix_acceptor` and `fix_client`; see
 `docs/FIX.md`.
+
+## Formal verification
+
+TLA+ models of order flow, rings, crash recovery and the watchdog, Lean proofs of the books and price conversions, and a program that ties both to
+the C++ code: `python3 formal/check.py`. They found that our own buy and sell can meet and that a replace can pass the position limit:
+both are fixed in the
+engine and the paper trader, and the backtest takes `--count-in-flight 1` to match them. Other gaps are still open. Findings, an eval with planted bugs, and TLA+ against Lean: `docs/FORMAL.md`.
 
 ## Fill model and its limits
 

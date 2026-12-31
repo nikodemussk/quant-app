@@ -179,6 +179,24 @@ TEST(PreTradeRisk, EachCheckFiresInOrder) {
     EXPECT_EQ(r.check(order(100'000, 100), 100'000, Qty{0}, none, Timestamp{10 * kNsPerSec}), RiskVerdict::KillSwitch);
 }
 
+TEST(PreTradeRisk, APositionBeyondTheLimitMayOnlyGetSmaller) {
+    RiskLimits lim;
+    lim.max_position = Qty{1000};
+    lim.max_order_qty = Qty{5000};
+    PreTradeRisk r(lim, Price{100});
+    auto check = [&](Side s, std::int64_t q, std::int64_t position) {
+        return r.check(NewOrder{OrderId{1}, {}, s, Price{100'000}, Qty{q}, false}, 100'000, Qty{position}, Order{}, Timestamp{kNsPerSec});
+    };
+    for (const int way : {1, -1}) {
+        const Side down = way > 0 ? Side::Sell : Side::Buy, up = way > 0 ? Side::Buy : Side::Sell;
+        EXPECT_EQ(check(down, 200, way * 2000), RiskVerdict::Ok);        // 1800: still too large, but smaller
+        EXPECT_EQ(check(down, 2000, way * 2000), RiskVerdict::Ok);       // flat
+        EXPECT_EQ(check(up, 100, way * 2000), RiskVerdict::Position);
+        EXPECT_EQ(check(down, 3100, way * 2000), RiskVerdict::Position);  // too large on the other side
+        EXPECT_EQ(check(down, 3900, way * 2000), RiskVerdict::Position);
+    }
+}
+
 // ---------------------------------------------------------------- ITCH 5.0
 namespace {
 struct BookSink {
@@ -420,6 +438,47 @@ TEST(MarketMaker, FeedGapPullsQuotesUntilRecovered) {
     mm.on_feed_state(true, Timestamp{4});
     step(4);
     EXPECT_TRUE(mm.bid().working() && mm.ask().working());
+}
+
+// The error behind every profit reported before 30 December 2026: an order displayed at our price that trades at a better
+// one (ITCH 'C') never reached us, and older orders in front of us stay where they are.
+TEST(SimVenue, ATradeAtABetterPriceThanOursDoesNotFillUs) {
+    for (const Side side : {Side::Buy, Side::Sell}) for (const bool legacy : {false, true}) {
+        SimVenueConfig cfg;
+        cfg.order_latency_ns = cfg.report_latency_ns = 0;
+        cfg.legacy_fills = legacy;
+        SimVenue v(cfg);
+        const std::int64_t up = side == Side::Buy ? 100 : -100;  // towards the other side
+        const Price px{100'000}, better{px.v + up}, worse{px.v - up};
+        std::int64_t filled = 0;
+        const auto collect = [&](std::int64_t t) { v.advance_to(Timestamp{t}); v.deliver(Timestamp{t}, [&](const ExecutionReport& r) { if (r.type == ExecType::Fill) filled += r.qty.v; }); return filled; };
+        const auto trade = [&](std::int64_t t, Price shown, std::uint64_t id, Price at) {
+            v.on_event(MarketEvent{Timestamp{t}, MarketEventType::Execute, side, shown, Qty{100}, id, at});
+            v.on_level_delta(side, shown, Qty{-100});
+            return collect(t);
+        };
+        v.on_level(side == Side::Buy ? Side::Sell : Side::Buy, Price{px.v + 3 * up}, Qty{300});
+        v.on_event(MarketEvent{Timestamp{1}, MarketEventType::Submit, side, px, Qty{300}, 1});
+        v.on_level_delta(side, px, Qty{300});
+        v.send(NewOrder{OrderId{7}, {}, side, px, Qty{500}, false}, Timestamp{2});
+        v.advance_to(Timestamp{2});
+        v.on_event(MarketEvent{Timestamp{3}, MarketEventType::Submit, side, px, Qty{400}, 2});  // behind us
+        v.on_level_delta(side, px, Qty{400});
+        EXPECT_EQ(trade(4, px, 2, better), legacy ? 100 : 0);
+        if (legacy) continue;
+        EXPECT_DOUBLE_EQ(v.true_queue_ahead(OrderId{7}), 300);
+        EXPECT_EQ(trade(5, px, 1, better), 0);  // one in front of us left this way
+        EXPECT_DOUBLE_EQ(v.true_queue_ahead(OrderId{7}), 200);
+        EXPECT_EQ(trade(6, px, 2, Price::none()), 100);  // an ordinary trade behind us would have been ours
+        EXPECT_EQ(trade(7, worse, 3, px), 200);           // displayed behind our price, traded at it: ours too
+        const auto hidden = [&](std::int64_t t, Price at) {  // the message always says buy
+            v.on_event(MarketEvent{Timestamp{t}, MarketEventType::ExecuteHidden, Side::Buy, at, Qty{100}, 0});
+            return collect(t);
+        };
+        EXPECT_EQ(hidden(8, better), 200);
+        EXPECT_EQ(hidden(9, px), 200);     // others are displayed at our price: it can't have come before all of us
+        EXPECT_EQ(hidden(10, worse), 300);
+    }
 }
 
 TEST(SimVenue, FifoQueueOnlyMovesForOrdersThatWereAheadOfUs) {

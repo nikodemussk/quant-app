@@ -60,6 +60,7 @@ EngineOptions read_options(const Args& a) {
     o.trading.venue.order_latency_ns = static_cast<std::int64_t>(a.number("--latency-us", "50") * 1000.0);
     o.trading.venue.report_latency_ns = o.trading.venue.order_latency_ns / 2;
     o.trading.mm.strict_pull = true;  // no order in flight may outlive a disable, a feed gap, an event pause or a kill
+    o.trading.mm.count_in_flight = a.text("--count-in-flight", "1") == "1";  // position and self-trade checks also count messages on their way
     // A killed engine sends nothing by itself, not even the 15:59:30 flatten. An operator's flatten still works.
     o.trading.session.flatten_when_killed = a.on("--flatten-when-killed");
     o.speed = a.number("--speed", "60");

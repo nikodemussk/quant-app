@@ -346,16 +346,16 @@ public final class WebServer {
 
     private Object dispatch(String path, Map<String, Object> b, String op, Role role) {
         ControlPlane cp = desk.control();
-        String reason = (String) b.get("reason");
+        String reason = b.get("reason") instanceof String r ? r : null;
         if (TRADING.contains(path) && !role.canTrade()) {
             desk.audit().record(op, path.substring(5), "", "REFUSED: a viewer may only trip the kill switch");
             throw new Http(403, "your role may not do this");
         }
         return switch (path) {
             case "/api/kill" -> cp.kill(op, reason);
-            case "/api/rearm" -> cp.rearm(op, reason);
+            case "/api/rearm" -> cp.rearm(op, reason, whole(b, "killId"));
             case "/api/speed" -> cp.speed(op, num(b, "speed"));
-            case "/api/overlay" -> overlay(b, op, (int) num(b, "level"), reason);
+            case "/api/overlay" -> overlay(b, op, (int) whole(b, "level"), reason);
             case "/api/enable" -> enable(b, op, Boolean.TRUE.equals(b.get("on")));
             case "/api/flatten" -> desk.resolve(str(b, "symbol")).stream().map(i -> cp.flatten(op, i.id(), i.symbol())).toList();
             case "/api/params" -> changeParams(b, op, reason);
@@ -422,6 +422,12 @@ public final class WebServer {
         Object v = b.get(k);
         if (!(v instanceof String s) || s.isBlank()) throw new IllegalArgumentException(k + " is required");
         return s;
+    }
+
+    private static long whole(Map<String, Object> b, String k) {
+        double v = num(b, k);
+        if (v != Math.rint(v) || Math.abs(v) > 1L << 53) throw new IllegalArgumentException(k + " must be a whole number");
+        return (long) v;
     }
 
     private static double num(Map<String, Object> b, String k) {

@@ -35,6 +35,7 @@ Either process can be restarted alone. Do not delete the ring files while the ot
 - **Live, not built.** The market moves on while the engine is down, and orders may still rest or fill at the
   venue. A live gateway needs cancel-on-disconnect, confirmation of each unproven order, and missed fills from
   the venue or a drop copy before anyone re-arms.
+- **Order ids** go on from the clock after every start, beyond anything the engine before can have sent, journalled or not.
 - **Process crash, not power cut.** Use `--journal-fsync 1` to survive a power cut; it is slow, and not tested that way.
 - **Not restored:** the toxicity monitor's recent fills and the order counters. They restart from zero.
 - **A killed engine sends nothing by itself.** The scheduled flatten at 15:59:30 is skipped while the kill switch is

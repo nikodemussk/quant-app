@@ -2,7 +2,7 @@
 //
 //   paper_trader --listen 127.0.0.1:18160 --rewinder 127.0.0.1:18161 --symbols SYNTH --out results/paper
 //                [--source 127.0.0.1] [--session SESSION010] [--silence-ms 2000] [--latency-us 50]
-//                [--allow-hosts 10.1.2.3,...] [--idle-exit-s 30]
+//                [--allow-hosts 10.1.2.3,...] [--idle-exit-s 30] [--count-in-flight 1]
 //
 // MoldUDP64 datagrams -> gap detection and re-request -> ITCH decoder -> market maker -> simulated venue.
 // There is no order-entry code in this program: it cannot send an order anywhere.
@@ -312,6 +312,7 @@ int run(std::map<std::string, std::string>& a) {
     // the measuring mode that keeps quoting through gaps, which must reproduce the backtest order for order.
     const bool pull_on_gap = get("--pull-on-gap", "1") != "0";
     cfg.mm.strict_pull = pull_on_gap;
+    cfg.mm.count_in_flight = get("--count-in-flight", "1") == "1";  // the backtest needs --count-in-flight 1 to give the same fills
     cfg.session.flatten_when_killed = !pull_on_gap;
 
     Desk desk(names, cfg, pull_on_gap);
@@ -336,7 +337,7 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, on_signal);
     std::map<std::string, std::string> a;
     static const char* kKnown[] = {"--listen", "--rewinder", "--symbols", "--out", "--source", "--session", "--silence-ms",
-                                   "--latency-us", "--allow-hosts", "--idle-exit-s", "--pull-on-gap"};
+                                   "--latency-us", "--allow-hosts", "--idle-exit-s", "--pull-on-gap", "--count-in-flight"};
     for (int i = 1; i < argc; i += 2) {
         bool ok = i + 1 < argc;
         bool known = false;

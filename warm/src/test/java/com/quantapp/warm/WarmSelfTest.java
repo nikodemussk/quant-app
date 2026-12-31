@@ -93,8 +93,8 @@ public final class WarmSelfTest {
         ControlPlane.Command c = cp.approve(id, "bob");
         check(c.status() == ControlPlane.Status.SENT, "a second person approves and it is sent");
         expectThrows(() -> cp.approve(id, "carol"), "no open proposal", "a proposal is approved once");
-        expectThrows(() -> cp.rearm("bob", " "), "reason", "re-arming needs a reason");
-        expectThrows(() -> cp.rearm("risk", "auto"), "person", "the system cannot re-arm");
+        expectThrows(() -> cp.rearm("bob", " ", 1), "reason", "re-arming needs a reason");
+        expectThrows(() -> cp.rearm("risk", "auto", 1), "person", "the system cannot re-arm");
         expectThrows(() -> cp.enable("risk", 0, "INTC", true), "system", "the system cannot switch quoting on");
         expectThrows(() -> cp.kill("", "x"), "operator", "an operator name is required");
         check(cp.kill("risk", "drawdown").status() == ControlPlane.Status.SENT, "the system can trip the kill switch");
@@ -309,7 +309,7 @@ public final class WarmSelfTest {
         ControlPlane cp = new ControlPlane(new RingCommands(ring), audit);
         check(cp.overlay("events", 0, "INTC", 2, 0, "8-K").status() == ControlPlane.Status.SENT, "the information layer can set an overlay");
         expectThrows(() -> cp.enable("events", 0, "INTC", true), "system", "it cannot switch quoting on");
-        expectThrows(() -> cp.rearm("events", "x"), "person", "it cannot re-arm");
+        expectThrows(() -> cp.rearm("events", "x", 1), "person", "it cannot re-arm");
         expectThrows(() -> cp.changeParams("events", 0, "INTC", sample(), Map.of("gamma", 0.1), ""), "system", "it cannot change parameters");
         expectThrows(() -> cp.overlay("alice", 0, "INTC", 3, 0, ""), "0, 1 or 2", "overlay level is checked");
         expectThrows(() -> cp.overlay("risk", 0, "INTC", 1, 0, ""), "risk layer", "the risk layer does not set overlays");
@@ -337,7 +337,7 @@ public final class WarmSelfTest {
                 case Wire.FILL -> { var f = Wire.fill(b); if (!(f.symId() == 3 && !f.buy() && f.taker() && f.price() == 1_550_100 && f.qty() == 200 && f.positionAfter() == -300)) problems.add("Fill " + f); }
                 case Wire.EVENT -> { var e = Wire.event(b); if (!(e.kind() == JournalKind.RISK_BREACH && e.detail() == 7 && e.orderId() == 77 && e.qty() == 100)) problems.add("Event " + e); }
                 case Wire.PARAMS -> { var p = Wire.params(b); if (!(p.cmdSeq() == 42 && p.symId() == 3 && p.params().equals(sample()))) problems.add("Params " + p); }
-                case Wire.HEARTBEAT -> { var h = Wire.heartbeat(b); if (!(h.speed() == 60.0 && h.progress() == 0.25 && h.messages() == 123_456 && h.killed() && !h.done())) problems.add("Heartbeat " + h); }
+                case Wire.HEARTBEAT -> { var h = Wire.heartbeat(b); if (!(h.speed() == 60.0 && h.progress() == 0.25 && h.messages() == 123_456 && h.killed() && !h.done() && h.killId() == 1_800_000_000_123L)) problems.add("Heartbeat " + h); }
                 case Wire.COMMAND_ACK -> { var a = Wire.ack(b); if (!(a.cmdSeq() == 42 && !a.ok() && a.reason().equals("quote size above the max order size"))) problems.add("Ack " + a); }
                 default -> problems.add("unexpected type " + t);
             }
@@ -346,7 +346,7 @@ public final class WarmSelfTest {
         check(counts.getOrDefault(Wire.SNAPSHOT, 0) == 300 && counts.size() == 7, "all 306 records arrived: " + counts);
         check(tel.producerHeartbeatNs() == 123, "producer heartbeat readable");
         boolean ok = ctl.write(Wire.CMD_ENABLE, Wire.enable(1, 3, true)) && ctl.write(Wire.CMD_KILL, Wire.simple(2))
-                && ctl.write(Wire.CMD_REARM, Wire.simple(3)) && ctl.write(Wire.CMD_SET_PARAMS, Wire.setParams(4, Wire.ALL_SYMBOLS, sample()))
+                && ctl.write(Wire.CMD_REARM, Wire.rearm(3, 1_800_000_000_123L)) && ctl.write(Wire.CMD_SET_PARAMS, Wire.setParams(4, Wire.ALL_SYMBOLS, sample()))
                 && ctl.write(Wire.CMD_FLATTEN, Wire.flatten(5, 3)) && ctl.write(Wire.CMD_SET_SPEED, Wire.speed(6, 120.5))
                 && ctl.write(Wire.CMD_SET_OVERLAY, Wire.overlay(7, 3, 2, -0.25));
         check(ok, "commands written for the C++ check");

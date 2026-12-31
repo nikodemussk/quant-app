@@ -28,6 +28,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Starts the warm path: reads the options, builds every part, connects them, and stops them in order. */
 public final class Bootstrap {
@@ -139,9 +140,15 @@ public final class Bootstrap {
                 Thread.currentThread().interrupt();
             }
         }));
-        Thread loop = new Thread(app::run, "warm-loop");
+        AtomicBoolean died = new AtomicBoolean(true);
+        Thread loop = new Thread(() -> { app.run(); died.set(false); }, "warm-loop");
         loop.start();
         loop.join();
-        try { app.close(); } finally { closed.countDown(); }
+        // Without the loop the console would go on showing the last state it had, and no command would arrive.
+        if (died.get()) { System.err.println("warm path: its loop failed (see above), stopping"); web.stop(); }
+        try { app.close(); } finally {
+            closed.countDown();
+            if (died.get()) System.exit(1);
+        }
     }
 }

@@ -34,6 +34,11 @@ struct MarketEvent {
     Price price;
     Qty qty;
     std::uint64_t order_id;
+    // Execute: the price it traded at if that is not the displayed `price`. Nasdaq shows some orders a tick away from
+    // the price they trade at (a post-only or price-to-comply order that would lock another market).
+    Price traded{Price::none()};
+
+    [[nodiscard]] constexpr Price trade_price() const noexcept { return traded.is_none() ? price : traded; }
 };
 
 }  // namespace qa

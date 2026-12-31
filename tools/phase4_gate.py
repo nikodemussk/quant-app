@@ -158,10 +158,17 @@ try:
     check(any(e["kind"] == "kill_switch" for e in st["events"]), "the engine journalled the kill")
 
     # 2. re-arm rules
-    check(not api("/api/rearm", {"reason": "auto"}, user=None).get("ok"), "nobody re-arms without signing in")
-    check(not api("/api/rearm", {"reason": "auto"}, user="vic").get("ok"), "a viewer cannot re-arm")
-    check(not api("/api/rearm", {"reason": ""}, user="bob").get("ok"), "re-arming without a reason is refused")
-    check(api("/api/rearm", {"reason": "book checked, positions flat enough"}, user="bob").get("ok"), "bob re-arms with a reason")
+    seen = st["engine"]["killId"]
+    check(not api("/api/rearm", {"reason": "auto", "killId": seen}, user=None).get("ok"), "nobody re-arms without signing in")
+    check(not api("/api/rearm", {"reason": "auto", "killId": seen}, user="vic").get("ok"), "a viewer cannot re-arm")
+    check(not api("/api/rearm", {"reason": "", "killId": seen}, user="bob").get("ok"), "re-arming without a reason is refused")
+    check(not api("/api/rearm", {"reason": "book checked"}, user="bob").get("ok"), "re-arming without saying which kill is refused")
+    api("/api/kill", {"reason": "a second look"}, user="alice")  # after bob looked
+    api("/api/rearm", {"reason": "book checked", "killId": seen}, user="bob")
+    st = wait(lambda s: any(c["action"] == "rearm" and c["status"] == "REJECTED" for c in s["commands"]) and s["engine"]["killId"] > seen, 5)
+    check(st is not None and st["engine"]["killed"], "a re-arm for the first kill does not clear the second")
+    seen = (st or api("/api/state"))["engine"]["killId"]
+    check(api("/api/rearm", {"reason": "book checked, positions flat enough", "killId": seen}, user="bob").get("ok"), "bob re-arms with a reason")
     st = wait(lambda s: not s["engine"]["killed"] and sum(x.get("working", 0) for x in s["symbols"]) > 0, 10)
     check(st is not None, "quoting resumes after the re-arm")
 
@@ -180,6 +187,15 @@ try:
     st = wait(lambda s: by(s)["INTC"]["params"]["maxPosition"] == 3000, 5)
     check(st is not None, "the engine reports INTC maxPosition 3000")
     check(by(st or api("/api/state"))["CSCO"]["params"]["maxPosition"] == 2000, "other symbols unchanged")
+
+    # Flatten: our quotes come back first, then the position goes, whatever it is by then
+    held = wait(lambda s: any(x["position"] != 0 for x in s["symbols"]), 60)
+    sym = next((x["symbol"] for x in (held or api("/api/state"))["symbols"] if x["position"] != 0), "INTC")
+    check(api("/api/flatten", {"symbol": sym}, user="alice").get("ok"), f"alice flattens {sym}")
+    st = wait(lambda s: by(s)[sym]["position"] == 0 and by(s)[sym]["working"] == 0, 5)
+    time.sleep(1)
+    check(st is not None and by(api("/api/state"))[sym]["position"] == 0, "it ends flat, and stays flat")
+    api("/api/enable", {"symbol": sym, "on": True}, user="alice")
 
     # 4. the engine's own validation
     r = api("/api/params", {"symbol": "AMD", "changes": {"quoteQty": 250}, "reason": "odd lot test"}, user="alice")

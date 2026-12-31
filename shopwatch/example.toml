@@ -1,0 +1,45 @@
+# EXAMPLE ONLY. The company, the shop, every id and every address below are made up; `collect` refuses this file.
+# Copy it to data/shopwatch/config.toml, remove the next line and fill in products you chose BEFORE looking at their prices.
+example = true
+
+# Keys never go in here. They come from the environment: QA_SHOP_EBAY_CLIENT_ID, QA_SHOP_EBAY_CLIENT_SECRET, QA_SHOP_BESTBUY_API_KEY,
+# QA_SHOP_AMAZON_CREDENTIAL_ID, QA_SHOP_AMAZON_CREDENTIAL_SECRET, QA_SHOP_AMAZON_PARTNER_TAG.
+
+[sources.bestbuy]
+terms_checked = 2026-12-29   # the day YOU read https://developer.bestbuy.com/legal
+
+# Amazon forbids analysing its content without prior written approval, and eBay's licence may not allow it. Both need the shop's answer:
+# [sources.ebay]
+# terms_checked = 2026-12-29   # https://developer.ebay.com/join/api-license-agreement
+# marketplace = "EBAY_US"
+# written_permission = "who at eBay approved this use, and when"
+# [sources.amazon]
+# terms_checked = 2026-12-29
+# written_permission = "who at Amazon approved this use, and when"
+
+[shops."shop.example.com"]
+terms_checked = 2026-12-29   # you read this shop's terms and they allow automated price checks
+keep_prices_days = 400       # only if its terms allow it. Without this line prices are erased after 72 hours
+
+[[companies]]
+ticker = "EXMPL"
+direct_sellers = ["example-brand-official"]   # seller names that ARE the company; everyone else counts as third party
+
+[[companies.products]]
+key = "kettle-steel"
+role = "own"                 # the company's own brand
+bestbuy = "0000001"
+ebay = "v1|000000000001|0"
+page = "https://shop.example.com/kettle-steel"
+
+[[companies.products]]
+key = "toaster-two-slot"
+role = "own"
+bestbuy = "0000002"
+page = "https://shop.example.com/toaster"
+sku = "EX-TOAST-2-RED"       # picks one variant when the page shows several
+
+[[companies.products]]
+key = "other-maker-headphones"
+role = "resold"              # someone else's goods that the company sells
+page = "https://shop.example.com/headphones"

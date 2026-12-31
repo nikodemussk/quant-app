@@ -241,13 +241,13 @@ public final class WarmApp implements Desk, AutoCloseable {
             alerts.raise(Alert.CRITICAL, "kill_switch", "kill", "Kill switch tripped", "Every quote is pulled. A person must re-arm it.");
         if (!anyKilled && engineKilled) alerts.clear("kill");
         engineKilled = anyKilled;
+        watchFlatten(v, s);
         String breach = risk.onSnapshot(s);
         stats.onSnapshot(s, risk.status());
         if (recorder != null) recorder.snapshot(sym(s.symId()), s, v.params);
         if (breach != null) alerts.raise(Alert.CRITICAL, "limit_breach", "breach", "Firm risk limit breached", breach);
         if (breach != null && !riskKillSent && !anyKilled) {
-            riskKillSent = true;
-            controlPlane.kill(ControlPlane.SYSTEM, "aggregate risk: " + breach);
+            riskKillSent = controlPlane.kill(ControlPlane.SYSTEM, "aggregate risk: " + breach).status() != ControlPlane.Status.FAILED;
             addEvent(s.ts(), "FIRM", "risk", "aggregate risk limit breached, kill switch requested: " + breach);
         }
         long second = s.ts() / 1_000_000_000L;
@@ -255,6 +255,22 @@ public final class WarmApp implements Desk, AutoCloseable {
             v.lastStoredSecond = second;
             tickStore.quote(sym(s.symId()), epochNs(s.ts()), s.bidPx() / Model.PRICE_SCALE, s.bidQty(), s.askPx() / Model.PRICE_SCALE,
                     s.askQty(), s.ourBidPx() / Model.PRICE_SCALE, s.ourAskPx() / Model.PRICE_SCALE, s.position(), s.netPnlUsd());
+        }
+    }
+
+    /** A flatten waits for the exchange to confirm that our quotes are gone; if that does not come, a person must know. */
+    private void watchFlatten(SymbolView v, Snapshot s) {
+        String key = "flatten:" + s.symId();
+        long now = System.nanoTime();
+        if (s.has(Snapshot.FLATTENING)) {
+            if (v.flattenSince == 0) v.flattenSince = now;
+            if (now - v.flattenSince > 5_000_000_000L)
+                alerts.raise(Alert.CRITICAL, "flatten", key, "Flatten of " + sym(s.symId()) + " is not done", s.position()
+                        + " left after 5 seconds: no cancel confirmation from the exchange, or nobody to trade with.");
+        } else if (v.flattenSince != 0) {
+            v.flattenSince = 0;
+            if (s.position() == 0) alerts.clear(key);
+            else alerts.raise(Alert.CRITICAL, "flatten", key, "Flatten of " + sym(s.symId()) + " ended early", s.position() + " left.");
         }
     }
 

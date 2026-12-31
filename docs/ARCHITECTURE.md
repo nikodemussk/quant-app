@@ -6,26 +6,43 @@ that touches a network, a file or a clock at the edge, and dependencies that onl
 
 ## Bounded contexts
 
-Three programs, three models of the world, no shared code. They meet only at the published messages.
+Separate programs, separate models of the world, no shared code (except that `apps/etf_quotes` reads the
+tape with the engine's ITCH reader and order book). They meet only at the published messages.
 
 | Context | Decides | Time scale | Where |
 |---|---|---|---|
 | **Trading engine** (C++) | what to quote, how much, when to stop | microseconds | `domain/`, `application/`, `adapters/`, `platform/` |
 | **Desk supervision** (Java) | who may change what, firm-wide limits, what the news means for quoting | tenths of a second to minutes | `warm/` |
 | **Long-term research** (Python) | whether a slow rule (weather, trend) is worth a position | days to months | `longterm/` |
+| **Treasury curve research** (Python) | whether a slow rule (trend, carry, curve shape) on Treasuries is worth a position | weeks to months | `rates/` |
+| **Asset-backed research** (Python) | what an auto loan or credit card note is worth, and what losses it survives | months to years | `assetbacked/` |
+| **Agency MBS research** (Python) | what a mortgage pass-through is worth, how it moves, and what a Treasury hedge leaves over | days to months | `mbs/` |
+| **Shop price watch** (Python) | whether a company's goods are discounted more, and for longer, than a year ago | days to quarters | `shopwatch/` |
+| **Company statements** (Python) | what a company's own filings say about its situation, as known on a given day | quarters to years | `statements/` |
+| **Retail discount research** (Python) | whether discounts foretell falling margins, profits and share prices of shops | quarters to a year | `retail/` |
+| **Statement quality research** (Python) | whether owning companies with good financial statements against bad ones is worth it after costs | a year | `quality/` |
+| **ETF research** (Python, fast evaluator in C++) | whether related funds lag each other enough to trade | milliseconds to a minute | `etf/`, `apps/etf_quotes/` |
 
 - Engine and supervision share `schemas/ipc_messages.hpp`, a published language: `Wire.java` is its Java side, and a
   cross-language test checks every offset. Neither side sees the other's classes.
-- `longterm/` places no orders. Its output is a target position for a person.
+- `longterm/` and `rates/` place no orders. `longterm/` gives a target position for a person; `rates/` only gives evidence.
+- `assetbacked/` places no orders. ABS have no public order book, so the market maker cannot trade them.
+- `mbs/` places no orders and uses no mortgage prices: its values are model values.
+- `etf/` is simulation only.
+- `shopwatch/` places no orders. Its signal is an untested hypothesis with a pre-registered plan.
+- `statements/` places no orders and says nothing about share prices.
+- `retail/` places no orders; its watch list is for reading.
+- `quality/` places no orders. It gives evidence and a paper portfolio labelled with its verdict.
 
 ## Inside the engine
 
 | Layer | Contents | May depend on |
 |---|---|---|
-| `domain/` | order book, fair value, quoter, quote restrictions, name selection, orders, position, risk | itself |
+| `domain/` | order book, fair value, quoter, quote restrictions, name selection, orders, position, risk, futures contract specifications | itself |
 | `application/` | the market-making and portfolio use cases, and the ports they need | `domain/` |
-| `adapters/` | ITCH, MoldUDP64, FIX, OUCH, the simulated venue, journals | the two above |
+| `adapters/` | ITCH, CME order-by-order files (DBN), MoldUDP64, FIX, OUCH, the simulated venue, journals | the two above |
 | `apps/` | programs that connect the parts. `apps/simulation/` is the replayed session several of them share | everything |
+| `formal/` | models and proofs of the above, and their link to the code (`docs/FORMAL.md`). Nothing depends on it | everything |
 
 How a quote is decided, in `application/market_maker.hpp`: estimate fair value; stop if killed, off or paused; ask the quoter;
 apply the restrictions of `domain/quoting/restrictions.hpp` (each a pure function that only ever takes risk away); send orders.

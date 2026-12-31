@@ -37,6 +37,9 @@ class Args {
 public:
     Args(int argc, char** argv) { for (int i = 1; i + 1 < argc; i += 2) values_[argv[i]] = argv[i + 1]; }
 
+    // Other defaults than the equity ones below, for options that were not given (futures: apps/futures_backtest/).
+    void assume(const std::map<std::string, std::string>& defaults) { values_.insert(defaults.begin(), defaults.end()); }
+
     [[nodiscard]] bool given(const char* name) const { return values_.count(name) > 0; }
     [[nodiscard]] std::string text(const char* name, const char* otherwise) const {
         const auto it = values_.find(name);
@@ -120,6 +123,7 @@ inline void read_fees(const Args& a, FeeSchedule& f) {
 
 inline void read_venue(const Args& a, SimVenueConfig& v) {
     v.fifo_queue = a.text("--queue-model", "fifo") == "fifo";
+    v.legacy_fills = a.on("--legacy-fills", "0");  // the wrong fills of results before 30 December 2026
     v.impact_half_life_s = a.number("--impact-half-life-s", "0");  // displaced-liquidity impact model
     v.order_latency_ns = a.micros("--latency-us", "50");
     v.report_latency_ns = a.micros("--report-latency-us", "25");
@@ -166,6 +170,7 @@ inline BacktestConfig read_config(const Args& a) {
     read_auction(a, cfg);
     // Safety behaviour of the live engine, off here so that recorded results stay reproducible.
     cfg.mm.strict_pull = a.on("--strict-pull", "0");
+    cfg.mm.count_in_flight = a.on("--count-in-flight", "0");
     cfg.session.flatten_when_killed = a.on("--flatten-when-killed", "1");
     return cfg;
 }

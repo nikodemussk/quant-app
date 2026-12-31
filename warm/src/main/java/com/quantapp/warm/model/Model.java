@@ -66,7 +66,7 @@ public final class Model {
                            long askQty, long ourBidPx, long ourBidQty, long ourAskPx, long ourAskQty, long position,
                            double netPnlUsd, double feesUsd, double fairPx, long ordersSent, long cancelsSent,
                            long replacesSent, long riskRejects, long fills, long makerShares, long takerShares) {
-        public static final int OPERATOR_ON = 1, IN_SESSION = 2, QUOTING = 4, KILLED = 8, FEED_OK = 16, SESSION_OVER = 32, CAUTION = 64, EVENT_PAUSE = 128;
+        public static final int OPERATOR_ON = 1, IN_SESSION = 2, QUOTING = 4, KILLED = 8, FEED_OK = 16, SESSION_OVER = 32, CAUTION = 64, EVENT_PAUSE = 128, FLATTENING = 256;
         public boolean has(int flag) { return (flags & flag) != 0; }
     }
 
@@ -92,7 +92,7 @@ public final class Model {
 
     public record ParamsEcho(long ts, long cmdSeq, int symId, Params params) {}
 
-    public record Heartbeat(long ts, long wallNs, double speed, double progress, long messages, boolean killed, boolean done) {}
+    public record Heartbeat(long ts, long wallNs, double speed, double progress, long messages, boolean killed, boolean done, long killId) {}
 
     public record CommandAck(long cmdSeq, long ts, boolean ok, String reason) {}
 }
