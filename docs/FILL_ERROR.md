@@ -57,6 +57,7 @@ period there; much of that gain was the error.
 
 So the lever that matters is not in this repository: a better view of the price than Nasdaq's own book gives (the other exchanges' quotes, futures),
 or not trading. Not trading is the best known setting.
+Two other exchanges were tested on 31 December 2026 and did not help: [OUTSIDE_PRICES.md](OUTSIDE_PRICES.md).
 
 ## Is the corrected simulator right?
 

@@ -269,7 +269,7 @@ python3 tools/fresh_day.py data/itch/subsets/YYYYMMDD
 
 Error bars, break-even grid, PnL breakdown, and one frozen-configuration run per unseen day. See `docs/STATISTICS.md`.
 **Do not trade the stock market maker.** On all 22 recorded days it loses money, about $1,630 a day. Profits reported before 30 December 2026 came
-from an error in the simulated fills: `docs/FILL_ERROR.md`.
+from an error in the simulated fills: `docs/FILL_ERROR.md`. The quotes of two other exchanges do not save it: `docs/OUTSIDE_PRICES.md`.
 
 ## Treasury and mortgage futures
 
